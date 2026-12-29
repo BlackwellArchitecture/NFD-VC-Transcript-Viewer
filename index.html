@@ -1,0 +1,270 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NFD VC Transcript Viewer</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Left Sidebar: Loaded Transcripts -->
+    <aside class="sidebar-left" id="sidebarLeft">
+      <div class="server-header">
+        <div class="server-brand">
+          <span class="brand-badge">NFD</span>
+          <span class="server-title">VC Transcripts</span>
+        </div>
+        <button id="btnAddFile" class="icon-btn" title="Open .txt or .zip transcript">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+            <line x1="12" y1="5" x2="12" y2="19"></line>
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+          </svg>
+        </button>
+      </div>
+
+      <div class="channel-section-label">
+        <span>LOADED LOGS</span>
+        <span id="loadedCount" class="count-pill">0</span>
+      </div>
+
+      <div id="transcriptList" class="transcript-list">
+        <div class="transcript-list-empty">
+          No transcripts loaded yet. Drop a <code>.txt</code> or <code>.zip</code> file anywhere.
+        </div>
+      </div>
+
+      <div class="sidebar-footer">
+        <button id="btnOpenPicker" class="btn-primary-full">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+            <polyline points="17 8 12 3 7 8"></polyline>
+            <line x1="12" y1="3" x2="12" y2="15"></line>
+          </svg>
+          Load .txt / .zip
+        </button>
+        <div class="sidebar-local-note">100% local · Nothing is saved</div>
+        <input type="file" id="fileInput" accept=".txt,.zip,text/plain,application/zip" multiple hidden />
+      </div>
+    </aside>
+
+    <!-- Main Chat Area -->
+    <main class="chat-main">
+      <!-- Top Channel Bar -->
+      <header class="channel-header">
+        <div class="channel-header-left">
+          <button id="btnToggleLeft" class="icon-btn mobile-only" title="Toggle transcript list">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="3" y1="6" x2="21" y2="6"></line>
+              <line x1="3" y1="12" x2="21" y2="12"></line>
+              <line x1="3" y1="18" x2="21" y2="18"></line>
+            </svg>
+          </button>
+          <span class="vc-icon" title="Voice Channel Text">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
+              <path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195ZM14 9.00195C15.654 9.00195 17 10.349 17 12.002C17 13.657 15.654 15.002 14 15.002V13.002C14.551 13.002 15 12.553 15 12.002C15 11.451 14.551 11.002 14 11.002V9.00195Z"/>
+            </svg>
+          </span>
+          <h1 id="channelTitle" class="channel-title">Select a Transcript</h1>
+          <span id="channelTypeBadge" class="type-badge hidden"></span>
+          <div id="channelMetaDivider" class="header-divider hidden"></div>
+          <span id="channelMetaText" class="channel-meta-text"></span>
+        </div>
+
+        <div class="channel-header-right">
+          <div class="control-group" title="Display timezone (transcripts are logged in UTC)">
+            <select id="timezoneSelect" class="discord-select" aria-label="Timezone"></select>
+            <button id="btnClockFormat" class="pill-btn" title="Toggle 12-hour / 24-hour clock">12h</button>
+          </div>
+
+          <div class="control-group" title="Deterministic profile picture style">
+            <select id="pfpStyleSelect" class="discord-select compact" aria-label="Avatar style">
+              <option value="shapes">PFP: Shapes</option>
+              <option value="identicon">PFP: Identicon</option>
+              <option value="monogram">PFP: Monogram</option>
+            </select>
+          </div>
+
+          <button id="btnToggleSystem" class="icon-btn active" title="Show/Hide Join, Leave & Rename notices">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4"></path>
+              <polyline points="10 17 15 12 10 7"></polyline>
+              <line x1="15" y1="12" x2="3" y2="12"></line>
+            </svg>
+          </button>
+
+          <button id="btnToggleDeleted" class="icon-btn active" title="Show/Hide Deleted messages">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+              <path d="M10 11v6"></path>
+              <path d="M14 11v6"></path>
+            </svg>
+          </button>
+
+          <div class="search-box">
+            <input type="text" id="searchInput" placeholder="Search messages..." autocomplete="off" />
+            <button id="btnClearSearch" class="search-clear hidden" title="Clear search">&times;</button>
+          </div>
+
+          <button id="btnToggleMembers" class="icon-btn active" title="Toggle Member List">
+            <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor">
+              <path d="M14 8.00598C14 10.211 12.206 12.006 10 12.006C7.795 12.006 6 10.211 6 8.00598C6 5.80098 7.795 4.00598 10 4.00598C12.206 4.00598 14 5.80098 14 8.00598ZM2 19.006C2 15.473 5.29 13.006 10 13.006C14.711 13.006 18 15.473 18 19.006V20.006H2V19.006Z"/>
+              <path d="M14 8.00598C14 10.211 12.206 12.006 10 12.006C7.795 12.006 6 10.211 6 8.00598C6 5.80098 7.795 4.00598 10 4.00598C12.206 4.00598 14 5.80098 14 8.00598ZM2 19.006C2 15.473 5.29 13.006 10 13.006C14.711 13.006 18 15.473 18 19.006V20.006H2V19.006Z"/>
+              <path d="M20.0001 20.006H22.0001V19.006C22.0001 16.4433 20.2697 14.4415 17.5213 13.5352C19.0621 14.9127 20.0001 16.8059 20.0001 19.006V20.006Z"/>
+              <path d="M14.8834 11.9077C16.6657 11.5044 18.0001 9.9077 18.0001 8.00598C18.0001 5.96916 16.4693 4.28218 14.4971 4.0367C15.4322 5.09511 16.0001 6.48524 16.0001 8.00598C16.0001 9.44888 15.4889 10.7742 14.6378 11.8102C14.7203 11.8418 14.8022 11.8743 14.8834 11.9077Z"/>
+            </svg>
+          </button>
+        </div>
+      </header>
+
+      <!-- Active Filter Banner -->
+      <div id="filterBanner" class="filter-banner hidden">
+        <span id="filterBannerText"></span>
+        <button id="btnClearFilters" class="filter-clear-btn">Clear filters</button>
+      </div>
+
+      <!-- Content Wrapper: Messages + Member Sidebar -->
+      <div class="chat-body">
+        <section id="chatScroll" class="chat-scroll">
+          <!-- Empty Dropzone State -->
+          <div id="emptyState" class="empty-state">
+            <div class="empty-layout">
+              <div class="empty-card" id="dropCard">
+                <div class="empty-eyebrow">Made for moderators of the Nightfall Division server</div>
+                <div class="empty-icon">
+                  <svg viewBox="0 0 24 24" width="44" height="44" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                    <polyline points="14 2 14 8 20 8"></polyline>
+                    <line x1="16" y1="13" x2="8" y2="13"></line>
+                    <line x1="16" y1="17" x2="8" y2="17"></line>
+                    <polyline points="10 9 9 9 8 9"></polyline>
+                  </svg>
+                </div>
+                <h2>Load a Discord VC Transcript</h2>
+                <p>
+                  Drag &amp; drop one or more <code>.txt</code> transcript files — or a <code>.zip</code> bundle containing a transcript and its <code>attachments/</code> folder.
+                </p>
+                <div class="empty-actions">
+                  <button id="btnHeroOpen" class="btn-primary">Choose Transcript File(s)</button>
+                </div>
+              </div>
+
+              <div class="empty-bottom-grid">
+                <!-- Left: Instructions -->
+                <div class="info-card">
+                  <h3 class="info-card-title">How to Download a Transcript</h3>
+                  <ol class="steps-list">
+                    <li>
+                      <span class="step-num">1</span>
+                      <span>Go to the <span class="channel-mention">#vc-transcripts</span> channel.</span>
+                    </li>
+                    <li>
+                      <span class="step-num">2</span>
+                      <span>On the transcript text file that <strong>Mr. Nightfall</strong> sent, click the three dots <code>...</code> and download it.</span>
+                    </li>
+                    <li>
+                      <span class="step-num">3</span>
+                      <span>Upon downloading it correctly, it will tell you <code>transcript</code> when selecting where to download.</span>
+                    </li>
+                  </ol>
+                </div>
+
+                <!-- Right: Deterministic Discord ID Demo -->
+                <div class="info-card">
+                  <div class="demo-header">
+                    <h3 class="info-card-title">Deterministic Discord ID Demo</h3>
+                    <button id="btnDemoRandom" class="demo-random-btn" type="button" title="Try another example ID">Shuffle ID</button>
+                  </div>
+                  <p class="demo-desc">
+                    Every Discord ID maps 1-to-1 to a unique shape avatar and color that stays identical across every transcript.
+                  </p>
+                  <div class="demo-input-row">
+                    <label for="demoIdInput" class="demo-label">Discord ID</label>
+                    <input id="demoIdInput" class="demo-input" type="text" value="766109578655170573" placeholder="Enter any Discord ID..." spellcheck="false" autocomplete="off" />
+                  </div>
+                  <div class="demo-preview" id="demoPreview">
+                    <img id="demoAvatar" class="demo-avatar" src="" alt="Deterministic avatar preview" />
+                    <div class="demo-preview-info">
+                      <div class="demo-preview-top">
+                        <span id="demoName" class="demo-username">Example User</span>
+                        <span class="demo-time">Today at 9:34 PM</span>
+                      </div>
+                      <div class="demo-meta-row">
+                        <span id="demoColorSwatch" class="demo-swatch"></span>
+                        <code id="demoColorCode" class="demo-code"></code>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Green Privacy Notice -->
+              <div class="local-notice-banner" role="note">
+                <span class="local-notice-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <polyline points="9 12 11 14 15 10"></polyline>
+                  </svg>
+                </span>
+                <span>
+                  <strong>Local-only viewer:</strong> Your <code>.txt</code> and <code>.zip</code> transcript files are never uploaded or saved — everything stays 100% local in your browser and clears when you close or refresh the tab.
+                </span>
+              </div>
+
+              <!-- Credit Footer -->
+              <div class="credit-footer">
+                <span>Made with love by</span>
+                <span class="credit-author">
+                  <img class="credit-icon" src="assets/northstar.webp" alt="NORTHSTAR icon" width="22" height="22" />
+                  <strong>NORTHSTAR</strong>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Rendered Transcript Container -->
+          <div id="transcriptContent" class="transcript-content hidden">
+            <div id="channelWelcome" class="channel-welcome"></div>
+            <div id="messagesList" class="messages-list"></div>
+          </div>
+        </section>
+
+        <!-- Right Sidebar: Members -->
+        <aside id="memberSidebar" class="member-sidebar">
+          <div class="member-sidebar-inner" id="memberList">
+            <div class="member-empty">Load a transcript to see participants.</div>
+          </div>
+        </aside>
+      </div>
+    </main>
+  </div>
+
+  <!-- Mobile Drawer Backdrop -->
+  <div id="mobileBackdrop" class="mobile-backdrop hidden"></div>
+
+  <!-- Full-window Drag & Drop Overlay -->
+  <div id="dragOverlay" class="drag-overlay hidden">
+    <div class="drag-overlay-box">
+      <div class="drag-overlay-title">Drop Transcript Here</div>
+      <div class="drag-overlay-sub">Supports <code>.txt</code> transcripts and <code>.zip</code> bundles</div>
+    </div>
+  </div>
+
+  <!-- Image Lightbox Modal -->
+  <div id="lightbox" class="lightbox hidden" role="dialog" aria-modal="true">
+    <button id="lightboxClose" class="lightbox-close" title="Close">&times;</button>
+    <img id="lightboxImg" src="" alt="Attachment preview" />
+    <div id="lightboxCaption" class="lightbox-caption"></div>
+  </div>
+
+  <!-- Optional JSZip for .zip transcript bundles -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
+  <script src="parser.js"></script>
+  <script src="avatar.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

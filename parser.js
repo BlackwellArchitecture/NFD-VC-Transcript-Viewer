@@ -1,0 +1,558 @@
+// NFD VC Transcript Parser
+// Parses structured Discord VC transcript .txt files logged by Mr. Nightfall.
+
+(function (global) {
+  'use strict';
+
+  const TIMESTAMP_LINE_RE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+(.*)$/;
+  const JOIN_RE = /^\*\s+(.+?)\s+\((\d{15,22})\)\s+joined$/;
+  const LEAVE_RE = /^\*\s+(.+?)\s+\((\d{15,22})\)\s+left$/;
+  const RENAME_RE = /^\*\s+Renamed from "(.*)" to "(.*)"$/;
+  const MSG_HEADER_RE = /^(.+?)\s+\((\d{15,22})\)(?:\s+\[([^\]]+)\])?$/;
+  const REPLY_USER_RE = /^\(reply to (.+),\s*(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\)$/;
+  const REPLY_ID_RE = /^\(reply to message (\d+)\)$/;
+  const BEFORE_EDIT_RE = /^\(before edit at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\)$/;
+  const FILE_RE = /^\[File\]\s+(.+?),\s+([^:]+):\s+(.+)$/;
+  const STICKER_RE = /^\[Sticker\]\s+(.+)$/;
+  const OWNER_RE = /^(.+?)\s+\((\d{15,22})\)$/;
+
+  function parseUtcString(str) {
+    if (!str) return null;
+    const cleaned = str.trim().replace(/\s+UTC$/i, '');
+    const m = cleaned.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2}):(\d{2})$/);
+    if (!m) return null;
+    const ms = Date.UTC(
+      Number(m[1]),
+      Number(m[2]) - 1,
+      Number(m[3]),
+      Number(m[4]),
+      Number(m[5]),
+      Number(m[6])
+    );
+    return new Date(ms);
+  }
+
+  function parsePeopleList(str) {
+    const people = [];
+    const re = /(.+?)\s+\((\d{15,22})\)(?:,\s*|$)/g;
+    let m;
+    while ((m = re.exec(str)) !== null) {
+      const name = m[1].trim();
+      const id = m[2];
+      if (name && id) {
+        people.push({ name, id });
+      }
+    }
+    return people;
+  }
+
+  function parseMessageTags(tagStr) {
+    const result = {
+      isBot: false,
+      isEdited: false,
+      deletedAtUtc: null,
+      deletedAt: null,
+      rawTags: []
+    };
+    if (!tagStr) return result;
+    const parts = tagStr.split(',').map((p) => p.trim()).filter(Boolean);
+    result.rawTags = parts;
+    for (const part of parts) {
+      if (part.toLowerCase() === 'bot') {
+        result.isBot = true;
+      } else if (part.toLowerCase() === 'edited') {
+        result.isEdited = true;
+      } else {
+        const delMatch = part.match(/^deleted\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})$/i);
+        if (delMatch) {
+          result.deletedAtUtc = delMatch[1];
+          result.deletedAt = parseUtcString(delMatch[1]);
+        }
+      }
+    }
+    return result;
+  }
+
+  function inferEmbedAccent(title) {
+    if (!title) return '#4e5058';
+    const t = title.trim();
+    if (t.startsWith('✅') || /joined vc/i.test(t)) return '#23a55a';
+    if (t.startsWith('📌') || /sticky/i.test(t)) return '#5865f2';
+    if (t.startsWith('🔊') || /join request/i.test(t)) return '#00a8fc';
+    if (t.startsWith('❌') || /error|denied|failed|left vc/i.test(t)) return '#da373c';
+    if (t.startsWith('⚠') || /warn/i.test(t)) return '#f0b232';
+    return '#5865f2';
+  }
+
+  function finalizeEmbed(lines) {
+    // Trim leading/trailing empty lines
+    let start = 0;
+    let end = lines.length - 1;
+    while (start <= end && lines[start].trim() === '') start++;
+    while (end >= start && lines[end].trim() === '') end--;
+    const trimmed = lines.slice(start, end + 1);
+    if (trimmed.length === 0) return null;
+
+    let title = '';
+    let footer = '';
+    let bodyLines = trimmed.slice();
+
+    if (bodyLines.length >= 2) {
+      title = bodyLines.shift();
+    } else {
+      return {
+        title: '',
+        body: bodyLines.join('\n'),
+        footer: '',
+        color: '#5865f2'
+      };
+    }
+
+    // Check if last line looks like a bot footer (e.g., "Mr. Nightfall" or "Mr. Nightfall - ...")
+    if (bodyLines.length >= 2) {
+      const last = bodyLines[bodyLines.length - 1].trim();
+      if (/^Mr\.\s*Nightfall(\s*[-|•].*)?$/i.test(last)) {
+        footer = bodyLines.pop().trim();
+      }
+    }
+
+    // Trim trailing blank lines from body
+    while (bodyLines.length && bodyLines[bodyLines.length - 1].trim() === '') {
+      bodyLines.pop();
+    }
+
+    return {
+      title,
+      body: bodyLines.join('\n'),
+      footer,
+      color: inferEmbedAccent(title)
+    };
+  }
+
+  function parseMessageBody(rawLines) {
+    const contentLines = [];
+    const embeds = [];
+    const files = [];
+    const stickers = [];
+    const editHistory = [];
+    let reply = null;
+    let isForwarded = false;
+
+    let mode = 'content'; // 'content' | 'embed' | 'edit'
+    let currentEmbedLines = [];
+    let currentEdit = null;
+
+    function flushMode() {
+      if (mode === 'embed') {
+        const emb = finalizeEmbed(currentEmbedLines);
+        if (emb) embeds.push(emb);
+        currentEmbedLines = [];
+      } else if (mode === 'edit' && currentEdit) {
+        currentEdit.text = currentEdit.lines.join('\n').trim();
+        delete currentEdit.lines;
+        editHistory.push(currentEdit);
+        currentEdit = null;
+      }
+      mode = 'content';
+    }
+
+    for (let i = 0; i < rawLines.length; i++) {
+      const raw = rawLines[i];
+      const isEightSpace = raw.startsWith('        ');
+      const isFourSpace = raw.startsWith('    ');
+      const line4 = isFourSpace ? raw.slice(4) : raw;
+
+      // Inside an edit snapshot, 8-space indented lines belong to the snapshot
+      if (mode === 'edit') {
+        if (isEightSpace) {
+          currentEdit.lines.push(raw.slice(8));
+          continue;
+        } else if (raw.trim() === '') {
+          currentEdit.lines.push('');
+          continue;
+        } else {
+          flushMode();
+        }
+      }
+
+      // Check for special 4-space markers
+      if (i === 0 && !reply) {
+        const ru = line4.match(REPLY_USER_RE);
+        if (ru) {
+          reply = {
+            type: 'user',
+            authorName: ru[1].trim(),
+            timestampUtc: ru[2],
+            targetIndex: -1,
+            targetMessage: null
+          };
+          continue;
+        }
+        const ri = line4.match(REPLY_ID_RE);
+        if (ri) {
+          reply = {
+            type: 'id',
+            messageId: ri[1],
+            targetIndex: -1,
+            targetMessage: null
+          };
+          continue;
+        }
+      }
+
+      const be = line4.match(BEFORE_EDIT_RE);
+      if (be) {
+        flushMode();
+        mode = 'edit';
+        currentEdit = {
+          timestampUtc: be[1],
+          timestamp: parseUtcString(be[1]),
+          lines: []
+        };
+        continue;
+      }
+
+      if (line4.trim() === '[Embed]') {
+        flushMode();
+        mode = 'embed';
+        currentEmbedLines = [];
+        continue;
+      }
+
+      if (line4.trim() === '[Forwarded]') {
+        flushMode();
+        isForwarded = true;
+        continue;
+      }
+
+      const fm = line4.match(FILE_RE);
+      if (fm) {
+        flushMode();
+        files.push({
+          name: fm[1].trim(),
+          size: fm[2].trim(),
+          path: fm[3].trim()
+        });
+        continue;
+      }
+
+      const sm = line4.match(STICKER_RE);
+      if (sm) {
+        flushMode();
+        stickers.push({ name: sm[1].trim() });
+        continue;
+      }
+
+      if (mode === 'embed') {
+        currentEmbedLines.push(line4);
+      } else {
+        contentLines.push(line4);
+      }
+    }
+
+    flushMode();
+
+    // Trim trailing empty lines from content
+    while (contentLines.length && contentLines[contentLines.length - 1].trim() === '') {
+      contentLines.pop();
+    }
+
+    return {
+      content: contentLines.join('\n'),
+      embeds,
+      files,
+      stickers,
+      editHistory,
+      reply,
+      isForwarded
+    };
+  }
+
+  function parseTranscript(rawText, fileName) {
+    const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = normalized.split('\n');
+
+    const meta = {
+      fileName: fileName || 'transcript.txt',
+      title: fileName ? fileName.replace(/\.txt$/i, '') : 'VC Transcript',
+      type: '',
+      ownerName: '',
+      ownerId: '',
+      startUtc: '',
+      startDate: null,
+      endUtc: '',
+      endDate: null,
+      declaredMessages: null,
+      declaredAttachments: null,
+      channelId: ''
+    };
+
+    const peopleMap = new Map(); // id -> { id, name, isBot, isOwner, messageCount, joinedCount }
+
+    function ensurePerson(id, name, opts) {
+      if (!id) return null;
+      let p = peopleMap.get(id);
+      if (!p) {
+        p = {
+          id,
+          name: name || id,
+          isBot: false,
+          isOwner: false,
+          messageCount: 0,
+          joinedCount: 0
+        };
+        peopleMap.set(id, p);
+      } else if (name && p.name === id) {
+        p.name = name;
+      }
+      if (opts) {
+        if (opts.isBot) p.isBot = true;
+        if (opts.isOwner) p.isOwner = true;
+      }
+      return p;
+    }
+
+    // 1. Parse header lines until first timestamp line
+    let idx = 0;
+    let firstNonEmptySeen = false;
+    while (idx < lines.length) {
+      const line = lines[idx];
+      if (TIMESTAMP_LINE_RE.test(line)) {
+        break;
+      }
+      const trimmed = line.trim();
+      if (!trimmed) {
+        idx++;
+        continue;
+      }
+      if (!firstNonEmptySeen && !/^(Type|Owner|Start|End|People|Messages|Attachments|Channel ID):/i.test(trimmed)) {
+        meta.title = trimmed;
+        firstNonEmptySeen = true;
+        idx++;
+        continue;
+      }
+      firstNonEmptySeen = true;
+
+      const colonIdx = trimmed.indexOf(':');
+      if (colonIdx !== -1) {
+        const key = trimmed.slice(0, colonIdx).trim().toLowerCase();
+        const val = trimmed.slice(colonIdx + 1).trim();
+        if (key === 'type') {
+          meta.type = val;
+        } else if (key === 'owner') {
+          const om = val.match(OWNER_RE);
+          if (om) {
+            meta.ownerName = om[1].trim();
+            meta.ownerId = om[2];
+            ensurePerson(meta.ownerId, meta.ownerName, { isOwner: true });
+          } else {
+            meta.ownerName = val;
+          }
+        } else if (key === 'start') {
+          meta.startUtc = val;
+          meta.startDate = parseUtcString(val);
+        } else if (key === 'end') {
+          meta.endUtc = val;
+          meta.endDate = parseUtcString(val);
+        } else if (key === 'people') {
+          for (const person of parsePeopleList(val)) {
+            ensurePerson(person.id, person.name);
+          }
+        } else if (key === 'messages') {
+          meta.declaredMessages = parseInt(val, 10);
+        } else if (key === 'attachments') {
+          meta.declaredAttachments = parseInt(val, 10);
+        } else if (key === 'channel id') {
+          meta.channelId = val;
+        }
+      }
+      idx++;
+    }
+
+    // 2. Parse timeline entries
+    const entries = [];
+    let messageLookup = new Map(); // `${authorName}|${timestampUtc}` -> entry index
+
+    while (idx < lines.length) {
+      const line = lines[idx];
+      const tm = line.match(TIMESTAMP_LINE_RE);
+      if (!tm) {
+        idx++;
+        continue;
+      }
+
+      const timestampUtc = tm[1];
+      const timestamp = parseUtcString(timestampUtc);
+      const rest = tm[2];
+      idx++;
+
+      // System event (* ...)
+      if (rest.startsWith('* ')) {
+        const jm = rest.match(JOIN_RE);
+        if (jm) {
+          const p = ensurePerson(jm[2], jm[1].trim());
+          if (p) p.joinedCount++;
+          entries.push({
+            index: entries.length,
+            kind: 'system',
+            eventType: 'join',
+            timestampUtc,
+            timestamp,
+            userName: jm[1].trim(),
+            userId: jm[2]
+          });
+          continue;
+        }
+        const lm = rest.match(LEAVE_RE);
+        if (lm) {
+          ensurePerson(lm[2], lm[1].trim());
+          entries.push({
+            index: entries.length,
+            kind: 'system',
+            eventType: 'leave',
+            timestampUtc,
+            timestamp,
+            userName: lm[1].trim(),
+            userId: lm[2]
+          });
+          continue;
+        }
+        const rm = rest.match(RENAME_RE);
+        if (rm) {
+          entries.push({
+            index: entries.length,
+            kind: 'system',
+            eventType: 'rename',
+            timestampUtc,
+            timestamp,
+            oldName: rm[1],
+            newName: rm[2]
+          });
+          continue;
+        }
+        entries.push({
+          index: entries.length,
+          kind: 'system',
+          eventType: 'other',
+          timestampUtc,
+          timestamp,
+          text: rest.slice(2).trim()
+        });
+        continue;
+      }
+
+      // Message header
+      const mm = rest.match(MSG_HEADER_RE);
+      if (mm) {
+        const authorName = mm[1].trim();
+        const authorId = mm[2];
+        const tags = parseMessageTags(mm[3]);
+
+        // Collect all subsequent indented (or blank inside block) lines
+        const bodyLines = [];
+        while (idx < lines.length) {
+          const nextLine = lines[idx];
+          if (TIMESTAMP_LINE_RE.test(nextLine)) {
+            break;
+          }
+          bodyLines.push(nextLine);
+          idx++;
+        }
+
+        const parsedBody = parseMessageBody(bodyLines);
+        const person = ensurePerson(authorId, authorName, { isBot: tags.isBot });
+        if (person) {
+          person.messageCount++;
+          if (tags.isBot) person.isBot = true;
+        }
+
+        const entry = {
+          index: entries.length,
+          kind: 'message',
+          timestampUtc,
+          timestamp,
+          authorName,
+          authorId,
+          isBot: tags.isBot,
+          isEdited: tags.isEdited,
+          deletedAtUtc: tags.deletedAtUtc,
+          deletedAt: tags.deletedAt,
+          content: parsedBody.content,
+          embeds: parsedBody.embeds,
+          files: parsedBody.files,
+          stickers: parsedBody.stickers,
+          editHistory: parsedBody.editHistory,
+          reply: parsedBody.reply,
+          isForwarded: parsedBody.isForwarded
+        };
+
+        const lookupKey = `${authorName}|${timestampUtc}`;
+        if (!messageLookup.has(lookupKey)) {
+          messageLookup.set(lookupKey, entry.index);
+        }
+        entries.push(entry);
+      }
+    }
+
+    // 3. Resolve replies
+    for (const entry of entries) {
+      if (entry.kind === 'message' && entry.reply && entry.reply.type === 'user') {
+        const key = `${entry.reply.authorName}|${entry.reply.timestampUtc}`;
+        if (messageLookup.has(key)) {
+          const targetIdx = messageLookup.get(key);
+          entry.reply.targetIndex = targetIdx;
+          entry.reply.targetMessage = entries[targetIdx];
+        } else {
+          // Fallback: match by timestamp & case-insensitive name
+          const lower = entry.reply.authorName.toLowerCase();
+          for (let j = entry.index - 1; j >= 0; j--) {
+            const cand = entries[j];
+            if (
+              cand.kind === 'message' &&
+              cand.timestampUtc === entry.reply.timestampUtc &&
+              cand.authorName.toLowerCase() === lower
+            ) {
+              entry.reply.targetIndex = cand.index;
+              entry.reply.targetMessage = cand;
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    // Mark owner on peopleMap
+    if (meta.ownerId && peopleMap.has(meta.ownerId)) {
+      peopleMap.get(meta.ownerId).isOwner = true;
+    }
+
+    // Build sorted people array
+    const people = Array.from(peopleMap.values()).sort((a, b) => {
+      if (a.isOwner !== b.isOwner) return a.isOwner ? -1 : 1;
+      if (a.isBot !== b.isBot) return a.isBot ? -1 : 1;
+      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
+      return a.name.localeCompare(b.name);
+    });
+
+    const stats = {
+      totalEntries: entries.length,
+      messageCount: entries.filter((e) => e.kind === 'message').length,
+      systemCount: entries.filter((e) => e.kind === 'system').length,
+      attachmentCount: entries.reduce((acc, e) => acc + (e.files ? e.files.length : 0), 0),
+      peopleCount: people.length
+    };
+
+    return {
+      meta,
+      entries,
+      people,
+      peopleById: peopleMap,
+      stats
+    };
+  }
+
+  global.TranscriptParser = {
+    parseTranscript,
+    parseUtcString
+  };
+})(window);

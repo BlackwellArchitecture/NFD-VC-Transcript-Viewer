@@ -1,0 +1,1222 @@
+// NFD VC Transcript Viewer - Application Logic
+(function () {
+  'use strict';
+
+  const { parseTranscript } = window.TranscriptParser;
+  const { getUserColor, getAvatarDataUri } = window.DiscordAvatar;
+
+  const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+
+  const TIMEZONE_OPTIONS = [
+    { value: 'LOCAL', label: `Local (${detectedTz})` },
+    { value: 'UTC', label: 'UTC (Original)' },
+    { value: 'America/New_York', label: 'US Eastern (ET)' },
+    { value: 'America/Chicago', label: 'US Central (CT)' },
+    { value: 'America/Denver', label: 'US Mountain (MT)' },
+    { value: 'America/Los_Angeles', label: 'US Pacific (PT)' },
+    { value: 'America/Sao_Paulo', label: 'São Paulo (BRT)' },
+    { value: 'Europe/London', label: 'London (GMT/BST)' },
+    { value: 'Europe/Berlin', label: 'Central Europe (CET)' },
+    { value: 'Asia/Dubai', label: 'Dubai (GST)' },
+    { value: 'Asia/Kolkata', label: 'India (IST)' },
+    { value: 'Asia/Singapore', label: 'Singapore / Manila (UTC+8)' },
+    { value: 'Asia/Tokyo', label: 'Tokyo / Seoul (JST/KST)' },
+    { value: 'Australia/Sydney', label: 'Sydney (AEST)' }
+  ];
+
+  // State
+  const state = {
+    transcripts: [], // [{ id, fileName, data, blobMap: Map<relPath, objectUrl> }]
+    activeId: null,
+    timezone: localStorage.getItem('nfd_tz') || 'LOCAL',
+    hour12: localStorage.getItem('nfd_hour12') !== 'false',
+    pfpStyle: localStorage.getItem('nfd_pfp_style') || 'shapes',
+    showSystem: true,
+    showDeleted: true,
+    showMembers: true,
+    searchQuery: '',
+    filterUserId: null
+  };
+
+  // DOM refs
+  const el = {
+    sidebarLeft: document.getElementById('sidebarLeft'),
+    transcriptList: document.getElementById('transcriptList'),
+    loadedCount: document.getElementById('loadedCount'),
+    fileInput: document.getElementById('fileInput'),
+    btnAddFile: document.getElementById('btnAddFile'),
+    btnOpenPicker: document.getElementById('btnOpenPicker'),
+    btnHeroOpen: document.getElementById('btnHeroOpen'),
+    btnToggleLeft: document.getElementById('btnToggleLeft'),
+    channelTitle: document.getElementById('channelTitle'),
+    channelTypeBadge: document.getElementById('channelTypeBadge'),
+    channelMetaDivider: document.getElementById('channelMetaDivider'),
+    channelMetaText: document.getElementById('channelMetaText'),
+    timezoneSelect: document.getElementById('timezoneSelect'),
+    btnClockFormat: document.getElementById('btnClockFormat'),
+    pfpStyleSelect: document.getElementById('pfpStyleSelect'),
+    btnToggleSystem: document.getElementById('btnToggleSystem'),
+    btnToggleDeleted: document.getElementById('btnToggleDeleted'),
+    btnToggleMembers: document.getElementById('btnToggleMembers'),
+    searchInput: document.getElementById('searchInput'),
+    btnClearSearch: document.getElementById('btnClearSearch'),
+    filterBanner: document.getElementById('filterBanner'),
+    filterBannerText: document.getElementById('filterBannerText'),
+    btnClearFilters: document.getElementById('btnClearFilters'),
+    chatScroll: document.getElementById('chatScroll'),
+    emptyState: document.getElementById('emptyState'),
+    transcriptContent: document.getElementById('transcriptContent'),
+    channelWelcome: document.getElementById('channelWelcome'),
+    messagesList: document.getElementById('messagesList'),
+    memberSidebar: document.getElementById('memberSidebar'),
+    memberList: document.getElementById('memberList'),
+    dragOverlay: document.getElementById('dragOverlay'),
+    lightbox: document.getElementById('lightbox'),
+    lightboxImg: document.getElementById('lightboxImg'),
+    lightboxCaption: document.getElementById('lightboxCaption'),
+    lightboxClose: document.getElementById('lightboxClose'),
+    mobileBackdrop: document.getElementById('mobileBackdrop'),
+    demoIdInput: document.getElementById('demoIdInput'),
+    btnDemoRandom: document.getElementById('btnDemoRandom'),
+    demoAvatar: document.getElementById('demoAvatar'),
+    demoName: document.getElementById('demoName'),
+    demoColorSwatch: document.getElementById('demoColorSwatch'),
+    demoColorCode: document.getElementById('demoColorCode')
+  };
+
+  let activeRenderToken = 0;
+  let activeRenderRaf = 0;
+
+  const DEMO_EXAMPLES = [
+    { id: '766109578655170573', name: 'afie ★' },
+    { id: '358579667583631360', name: '🌠NORTHSTAR' },
+    { id: '261432482925248512', name: 'GamerXAnime' },
+    { id: '802768529891917854', name: 'purple' },
+    { id: '1026907232140537996', name: 'RoslyaCore' },
+    { id: '1450541914897121320', name: 'Mr. Nightfall' }
+  ];
+  let demoCursor = 0;
+
+  function renderIdDemo() {
+    if (!el.demoIdInput || !el.demoAvatar) return;
+    const rawId = el.demoIdInput.value.trim() || '766109578655170573';
+    const matched = DEMO_EXAMPLES.find((ex) => ex.id === rawId);
+    const displayName = matched ? matched.name : `User #${rawId.slice(-4)}`;
+    const color = getUserColor(rawId);
+    const avatarUri = getAvatarDataUri(rawId, displayName, state.pfpStyle);
+
+    el.demoAvatar.src = avatarUri;
+    el.demoName.textContent = displayName;
+    el.demoName.style.color = color;
+    el.demoColorSwatch.style.background = color;
+    el.demoColorCode.textContent = `${color} · ID ${rawId}`;
+  }
+
+  // Formatting helpers (cached Intl.DateTimeFormat instances for 100x faster rendering)
+  function getEffectiveTimezone() {
+    return state.timezone === 'LOCAL' ? detectedTz : state.timezone;
+  }
+
+  let fmtCacheKey = '';
+  let fmtCache = null;
+
+  function getFormatters() {
+    const tz = getEffectiveTimezone();
+    const key = `${tz}|${state.hour12}`;
+    if (fmtCache && fmtCacheKey === key) return fmtCache;
+    fmtCacheKey = key;
+    try {
+      fmtCache = {
+        short: new Intl.DateTimeFormat(undefined, {
+          timeZone: tz,
+          hour: 'numeric',
+          minute: '2-digit',
+          hour12: state.hour12
+        }),
+        full: new Intl.DateTimeFormat(undefined, {
+          timeZone: tz,
+          year: 'numeric',
+          month: 'short',
+          day: 'numeric',
+          hour: 'numeric',
+          minute: '2-digit',
+          second: '2-digit',
+          hour12: state.hour12,
+          timeZoneName: 'short'
+        }),
+        dateKey: new Intl.DateTimeFormat('en-CA', {
+          timeZone: tz,
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit'
+        }),
+        dateDivider: new Intl.DateTimeFormat(undefined, {
+          timeZone: tz,
+          year: 'numeric',
+          month: 'long',
+          day: 'numeric'
+        })
+      };
+    } catch {
+      fmtCache = null;
+    }
+    return fmtCache;
+  }
+
+  function formatTimeShort(date) {
+    if (!date) return '';
+    const f = getFormatters();
+    return f ? f.short.format(date) : date.toISOString().slice(11, 16);
+  }
+
+  function formatTimeFull(date) {
+    if (!date) return '';
+    const f = getFormatters();
+    return f ? f.full.format(date) : date.toISOString();
+  }
+
+  function formatDateKey(date) {
+    if (!date) return '';
+    const f = getFormatters();
+    return f ? f.dateKey.format(date) : date.toISOString().slice(0, 10);
+  }
+
+  function formatDateDivider(date) {
+    if (!date) return '';
+    const f = getFormatters();
+    return f ? f.dateDivider.format(date) : date.toDateString();
+  }
+
+  function formatDuration(start, end) {
+    if (!start || !end) return '';
+    const diffSec = Math.max(0, Math.floor((end - start) / 1000));
+    const hrs = Math.floor(diffSec / 3600);
+    const mins = Math.floor((diffSec % 3600) / 60);
+    if (hrs > 0) return `${hrs}h ${mins}m`;
+    return `${mins}m`;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  // Precompile one combined regex for known multi-word @mentions per transcript
+  function buildMentionRegex(peopleById) {
+    if (!peopleById || peopleById.size === 0) return null;
+    const names = Array.from(peopleById.values())
+      .map((p) => p.name)
+      .filter(Boolean)
+      .sort((a, b) => b.length - a.length)
+      .map((n) => escapeRegExp(escapeHtml(n)));
+    if (!names.length) return null;
+    return new RegExp(`(^|\\s)(@(?:${names.join('|')}))(?=[\\s.,!?;:)'"\\]]|$)`, 'g');
+  }
+
+  // Format Discord inline text safely
+  function formatDiscordText(text, peopleById, searchRegex, mentionRegex) {
+    if (!text) return '';
+
+    const lines = text.split('\n');
+    const formattedLines = lines.map((rawLine) => {
+      const isQuote = rawLine.startsWith('> ');
+      const lineBody = isQuote ? rawLine.slice(2) : rawLine;
+
+      // Tokenize URLs, <@id> mentions, inline code, and custom emojis before escaping
+      const tokens = [];
+      const pushToken = (html) => {
+        const key = `\u0000T${tokens.length}\u0000`;
+        tokens.push(html);
+        return key;
+      };
+
+      let work = lineBody;
+
+      // 1. Inline code `...`
+      if (work.indexOf('`') !== -1) {
+        work = work.replace(/`([^`\n]+)`/g, (_, code) => {
+          return pushToken(`<code class="inline-code">${escapeHtml(code)}</code>`);
+        });
+      }
+
+      // 2. URLs
+      if (work.indexOf('http') !== -1) {
+        work = work.replace(/(https?:\/\/[^\s<>]+)/g, (url) => {
+          const safeUrl = escapeHtml(url);
+          return pushToken(`<a href="${safeUrl}" target="_blank" rel="noopener noreferrer">${safeUrl}</a>`);
+        });
+      }
+
+      // 3. Raw Discord ID mentions <@1234567890> or <@!1234567890>
+      if (work.indexOf('<@') !== -1) {
+        work = work.replace(/<@!?(\d{15,22})>/g, (_, uid) => {
+          const person = peopleById && peopleById.get(uid);
+          const label = person ? `@${person.name}` : `@${uid}`;
+          return pushToken(`<span class="mention-pill" title="User ID: ${escapeHtml(uid)}">${escapeHtml(label)}</span>`);
+        });
+      }
+
+      // 4. Custom emojis :name:
+      if (work.indexOf(':') !== -1) {
+        work = work.replace(/:([a-zA-Z0-9_]{2,32}):/g, (_, name) => {
+          return pushToken(`<span class="custom-emoji" title="Custom emoji :${escapeHtml(name)}:">:${escapeHtml(name)}:</span>`);
+        });
+      }
+
+      // Escape remaining plain text
+      let html = escapeHtml(work);
+
+      // 5. @Username mentions (single precompiled regex, skipped if no '@')
+      if (html.indexOf('@') !== -1) {
+        if (mentionRegex) {
+          mentionRegex.lastIndex = 0;
+          html = html.replace(mentionRegex, (m, lead, mention) => `${lead}${pushToken(`<span class="mention-pill">${mention}</span>`)}`);
+        }
+        html = html.replace(/(^|\s)(@[^\s@<,;!?.]{2,32})/g, (match, lead, mention) => {
+          return `${lead}<span class="mention-pill">${mention}</span>`;
+        });
+      }
+
+      // 6. Bold **text**
+      if (html.indexOf('**') !== -1) {
+        html = html.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+      }
+
+      // 7. Search highlight (outside HTML tags and token placeholders)
+      if (searchRegex) {
+        html = html.replace(/(<[^>]+>|\u0000T\d+\u0000)|([^<\u0000]+)/g, (m, tagOrTok, plain) => {
+          if (tagOrTok) return tagOrTok;
+          return plain.replace(searchRegex, '<mark class="search-hit">$1</mark>');
+        });
+      }
+
+      // Restore tokens
+      if (tokens.length > 0) {
+        html = html.replace(/\u0000T(\d+)\u0000/g, (_, idx) => tokens[Number(idx)]);
+      }
+
+      return isQuote ? `<span class="quote-line">${html}</span>` : html;
+    });
+
+    return formattedLines.join('\n');
+  }
+
+  // File & ZIP Loading
+  async function handleFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+
+    let firstLoadedId = null;
+
+    for (const file of files) {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.zip')) {
+        const loadedIds = await loadZipFile(file);
+        if (!firstLoadedId && loadedIds.length) firstLoadedId = loadedIds[0];
+      } else if (lower.endsWith('.txt') || file.type.startsWith('text/')) {
+        const text = await file.text();
+        const id = addTranscript(file.name, text, new Map());
+        if (!firstLoadedId) firstLoadedId = id;
+      }
+    }
+
+    if (firstLoadedId) {
+      selectTranscript(firstLoadedId);
+    }
+  }
+
+  async function loadZipFile(file) {
+    if (typeof window.JSZip === 'undefined') {
+      alert('JSZip failed to load (offline?). Extract the .txt from the .zip and load the .txt directly.');
+      return [];
+    }
+    const loadedIds = [];
+    try {
+      const zip = await window.JSZip.loadAsync(file);
+      const txtEntries = [];
+      const assetMap = new Map();
+
+      const entries = Object.values(zip.files);
+      for (const zEntry of entries) {
+        if (zEntry.dir) continue;
+        const normPath = zEntry.name.replace(/\\/g, '/');
+        if (normPath.toLowerCase().endsWith('.txt')) {
+          txtEntries.push(zEntry);
+        } else {
+          const blob = await zEntry.async('blob');
+          const url = URL.createObjectURL(blob);
+          assetMap.set(normPath.toLowerCase(), url);
+          // Also index by relative path starting at "attachments/"
+          const attIdx = normPath.toLowerCase().indexOf('attachments/');
+          if (attIdx !== -1) {
+            assetMap.set(normPath.slice(attIdx).toLowerCase(), url);
+          }
+          // And by basename as fallback
+          const base = normPath.split('/').pop().toLowerCase();
+          if (base && !assetMap.has(base)) {
+            assetMap.set(base, url);
+          }
+        }
+      }
+
+      if (txtEntries.length === 0) {
+        alert(`No .txt transcript found inside "${file.name}".`);
+        return [];
+      }
+
+      for (const zTxt of txtEntries) {
+        const text = await zTxt.async('string');
+        const shortName = zTxt.name.split('/').pop() || file.name;
+        const id = addTranscript(shortName, text, assetMap);
+        loadedIds.push(id);
+      }
+    } catch (err) {
+      console.error('Failed to read zip:', err);
+      alert(`Could not open ZIP file "${file.name}": ${err.message}`);
+    }
+    return loadedIds;
+  }
+
+  function addTranscript(fileName, rawText, blobMap) {
+    const data = parseTranscript(rawText, fileName);
+    const id = 'tr_' + Date.now() + '_' + Math.random().toString(36).slice(2, 7);
+    state.transcripts.push({
+      id,
+      fileName,
+      data,
+      mentionRegex: buildMentionRegex(data.peopleById),
+      blobMap: blobMap || new Map()
+    });
+    renderTranscriptList();
+    return id;
+  }
+
+  function removeTranscript(id) {
+    const idx = state.transcripts.findIndex((t) => t.id === id);
+    if (idx === -1) return;
+    const [removed] = state.transcripts.splice(idx, 1);
+    if (removed && removed.blobMap) {
+      const seen = new Set();
+      for (const url of removed.blobMap.values()) {
+        if (!seen.has(url)) {
+          URL.revokeObjectURL(url);
+          seen.add(url);
+        }
+      }
+    }
+    if (state.activeId === id) {
+      state.activeId = state.transcripts.length ? state.transcripts[0].id : null;
+      state.filterUserId = null;
+    }
+    renderTranscriptList();
+    renderActiveTranscript();
+  }
+
+  function selectTranscript(id) {
+    state.activeId = id;
+    state.filterUserId = null;
+    el.sidebarLeft.classList.remove('open');
+    if (el.mobileBackdrop) el.mobileBackdrop.classList.add('hidden');
+    renderTranscriptList();
+    renderActiveTranscript();
+  }
+
+  function getActiveTranscript() {
+    return state.transcripts.find((t) => t.id === state.activeId) || null;
+  }
+
+  // Rendering: Left Sidebar
+  function renderTranscriptList() {
+    el.loadedCount.textContent = String(state.transcripts.length);
+    if (!state.transcripts.length) {
+      el.transcriptList.innerHTML = `<div class="transcript-list-empty">No transcripts loaded yet. Drop a <code>.txt</code> or <code>.zip</code> file anywhere.</div>`;
+      return;
+    }
+
+    el.transcriptList.innerHTML = '';
+    for (const item of state.transcripts) {
+      const div = document.createElement('div');
+      div.className = 'transcript-item' + (item.id === state.activeId ? ' active' : '');
+      const msgCount = item.data.stats.messageCount;
+      const typeStr = item.data.meta.type ? `${item.data.meta.type} · ` : '';
+
+      div.innerHTML = `
+        <span class="vc-icon">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+            <path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195Z"/>
+          </svg>
+        </span>
+        <div class="transcript-item-info">
+          <div class="transcript-item-title">${escapeHtml(item.data.meta.title)}</div>
+          <div class="transcript-item-sub">${escapeHtml(typeStr)}${msgCount} msgs · ${escapeHtml(item.fileName)}</div>
+        </div>
+        <button class="transcript-item-close" title="Close transcript">&times;</button>
+      `;
+
+      div.addEventListener('click', (e) => {
+        if (e.target.closest('.transcript-item-close')) {
+          e.stopPropagation();
+          removeTranscript(item.id);
+          return;
+        }
+        selectTranscript(item.id);
+      });
+      el.transcriptList.appendChild(div);
+    }
+  }
+
+  // Rendering: Active Transcript
+  function renderActiveTranscript() {
+    const active = getActiveTranscript();
+
+    if (!active) {
+      el.emptyState.classList.remove('hidden');
+      el.transcriptContent.classList.add('hidden');
+      el.channelTitle.textContent = 'Select a Transcript';
+      el.channelTypeBadge.classList.add('hidden');
+      el.channelMetaDivider.classList.add('hidden');
+      el.channelMetaText.textContent = '';
+      el.filterBanner.classList.add('hidden');
+      el.memberList.innerHTML = '<div class="member-empty">Load a transcript to see participants.</div>';
+      return;
+    }
+
+    const { meta, entries, people, peopleById, stats } = active.data;
+
+    el.emptyState.classList.add('hidden');
+    el.transcriptContent.classList.remove('hidden');
+
+    // Header
+    el.channelTitle.textContent = meta.title;
+    if (meta.type) {
+      el.channelTypeBadge.textContent = meta.type;
+      el.channelTypeBadge.classList.remove('hidden');
+    } else {
+      el.channelTypeBadge.classList.add('hidden');
+    }
+
+    const duration = formatDuration(meta.startDate, meta.endDate);
+    const metaPieces = [];
+    if (meta.ownerName) metaPieces.push(`Owner: ${meta.ownerName}`);
+    if (duration) metaPieces.push(duration);
+    metaPieces.push(`${stats.messageCount} messages`);
+    if (stats.attachmentCount > 0) metaPieces.push(`${stats.attachmentCount} files`);
+    el.channelMetaText.textContent = metaPieces.join(' · ');
+    el.channelMetaDivider.classList.remove('hidden');
+
+    // Welcome card
+    renderWelcomeCard(meta, stats);
+
+    // Filter banner
+    updateFilterBanner(peopleById);
+
+    // Messages
+    renderMessages(active);
+
+    // Members
+    renderMemberSidebar(people);
+  }
+
+  function renderWelcomeCard(meta, stats) {
+    const startStr = meta.startDate ? formatTimeFull(meta.startDate) : (meta.startUtc || 'Unknown');
+    const endStr = meta.endDate ? formatTimeFull(meta.endDate) : (meta.endUtc || 'Unknown');
+    const durStr = formatDuration(meta.startDate, meta.endDate);
+    const ownerColor = meta.ownerId ? getUserColor(meta.ownerId) : 'var(--text-strong)';
+
+    el.channelWelcome.innerHTML = `
+      <div class="welcome-top">
+        <div class="welcome-icon">
+          <svg viewBox="0 0 24 24" width="26" height="26" fill="currentColor">
+            <path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195Z"/>
+          </svg>
+        </div>
+        <div>
+          <h2 class="welcome-title">${escapeHtml(meta.title)}</h2>
+          <p class="welcome-sub">
+            Voice Channel Transcript${meta.ownerName ? ` · Hosted by <strong style="color:${ownerColor}">${escapeHtml(meta.ownerName)}</strong>` : ''}
+          </p>
+        </div>
+      </div>
+      <div class="welcome-grid">
+        <span><strong>Start:</strong> ${escapeHtml(startStr)}</span>
+        <span><strong>End:</strong> ${escapeHtml(endStr)}${durStr ? ` (${escapeHtml(durStr)})` : ''}</span>
+        ${meta.channelId ? `<span><strong>Channel ID:</strong> <code>${escapeHtml(meta.channelId)}</code></span>` : ''}
+        <span><strong>Participants:</strong> ${stats.peopleCount}</span>
+        <span><strong>Messages:</strong> ${stats.messageCount}</span>
+        ${stats.attachmentCount ? `<span><strong>Attachments:</strong> ${stats.attachmentCount}</span>` : ''}
+      </div>
+    `;
+  }
+
+  function updateFilterBanner(peopleById) {
+    const parts = [];
+    if (state.filterUserId) {
+      const p = peopleById.get(state.filterUserId);
+      parts.push(`User: ${p ? p.name : state.filterUserId} (${state.filterUserId})`);
+    }
+    if (state.searchQuery.trim()) {
+      parts.push(`Search: "${state.searchQuery.trim()}"`);
+    }
+    if (parts.length) {
+      el.filterBannerText.textContent = `Filtering by ${parts.join(' · ')}`;
+      el.filterBanner.classList.remove('hidden');
+    } else {
+      el.filterBanner.classList.add('hidden');
+    }
+  }
+
+  function resolveAttachmentUrl(fileObj, blobMap) {
+    if (!blobMap || blobMap.size === 0) return null;
+    const norm = (fileObj.path || '').replace(/\\/g, '/').toLowerCase();
+    if (blobMap.has(norm)) return blobMap.get(norm);
+    const base = norm.split('/').pop();
+    if (base && blobMap.has(base)) return blobMap.get(base);
+    if (fileObj.name && blobMap.has(fileObj.name.toLowerCase())) {
+      return blobMap.get(fileObj.name.toLowerCase());
+    }
+    return null;
+  }
+
+  function renderMessages(active) {
+    if (activeRenderRaf) {
+      cancelAnimationFrame(activeRenderRaf);
+      activeRenderRaf = 0;
+    }
+    const token = ++activeRenderToken;
+
+    const { entries, peopleById } = active.data;
+    const blobMap = active.blobMap;
+    const mentionRegex = active.mentionRegex;
+    const query = state.searchQuery.trim();
+    const queryLower = query.toLowerCase();
+    const searchRegex = query ? new RegExp(`(${escapeRegExp(query)})`, 'gi') : null;
+
+    // Pre-filter entries quickly
+    const visible = [];
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i];
+      if (entry.kind === 'system') {
+        if (!state.showSystem) continue;
+        if (state.filterUserId && entry.userId !== state.filterUserId) continue;
+        if (queryLower) {
+          const hay = `${entry.userName || ''} ${entry.oldName || ''} ${entry.newName || ''} ${entry.text || ''}`.toLowerCase();
+          if (!hay.includes(queryLower)) continue;
+        }
+      } else {
+        if (!state.showDeleted && entry.deletedAtUtc) continue;
+        if (state.filterUserId && entry.authorId !== state.filterUserId) continue;
+        if (queryLower) {
+          const embedText = (entry.embeds || []).map((e) => `${e.title} ${e.body} ${e.footer}`).join(' ');
+          const fileText = (entry.files || []).map((f) => f.name).join(' ');
+          const stickerText = (entry.stickers || []).map((s) => s.name).join(' ');
+          const hay = `${entry.authorName} ${entry.authorId} ${entry.content} ${embedText} ${fileText} ${stickerText}`.toLowerCase();
+          if (!hay.includes(queryLower)) continue;
+        }
+      }
+      visible.push(entry);
+    }
+
+    el.messagesList.innerHTML = '';
+    if (visible.length === 0) {
+      el.messagesList.innerHTML = `<div style="padding:36px 24px;text-align:center;color:var(--text-muted);">No matching messages found.</div>`;
+      return;
+    }
+
+    // Progressive chunked rendering to prevent FPS drops on large transcripts
+    const FIRST_CHUNK = 90;
+    const NEXT_CHUNK = 140;
+    let cursor = 0;
+    let lastDateKey = '';
+    let lastGroupAuthorId = null;
+    let lastGroupTime = null;
+
+    function renderBatch(limit) {
+      if (token !== activeRenderToken) return;
+      const frag = document.createDocumentFragment();
+      const end = Math.min(visible.length, cursor + limit);
+
+      for (; cursor < end; cursor++) {
+        const entry = visible[cursor];
+
+        // Date divider
+        const dateKey = formatDateKey(entry.timestamp);
+        if (dateKey && dateKey !== lastDateKey) {
+          const divider = document.createElement('div');
+          divider.className = 'date-divider';
+          divider.innerHTML = `<span>${escapeHtml(formatDateDivider(entry.timestamp))}</span>`;
+          frag.appendChild(divider);
+          lastDateKey = dateKey;
+          lastGroupAuthorId = null;
+          lastGroupTime = null;
+        }
+
+        if (entry.kind === 'system') {
+          lastGroupAuthorId = null;
+          lastGroupTime = null;
+          frag.appendChild(buildSystemRow(entry));
+          continue;
+        }
+
+        // Determine if message can be grouped with previous message
+        const withinWindow =
+          lastGroupTime &&
+          entry.timestamp &&
+          entry.timestamp - lastGroupTime <= 5 * 60 * 1000;
+        const canGroup =
+          lastGroupAuthorId === entry.authorId &&
+          withinWindow &&
+          !entry.reply &&
+          !entry.deletedAtUtc &&
+          !entry.isBot;
+
+        frag.appendChild(buildMessageRow(entry, !canGroup, peopleById, blobMap, searchRegex, mentionRegex));
+        lastGroupAuthorId = entry.authorId;
+        lastGroupTime = entry.timestamp;
+      }
+
+      el.messagesList.appendChild(frag);
+
+      if (cursor < visible.length) {
+        activeRenderRaf = requestAnimationFrame(() => renderBatch(NEXT_CHUNK));
+      } else {
+        activeRenderRaf = 0;
+      }
+    }
+
+    renderBatch(FIRST_CHUNK);
+  }
+
+  function buildSystemRow(entry) {
+    const row = document.createElement('div');
+    row.className = 'system-row';
+    row.dataset.entryIndex = String(entry.index);
+
+    const timeShort = formatTimeShort(entry.timestamp);
+    const timeFull = formatTimeFull(entry.timestamp);
+
+    if (entry.eventType === 'join') {
+      const color = getUserColor(entry.userId);
+      row.innerHTML = `
+        <span class="system-icon join" title="Joined VC">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="5" y1="12" x2="19" y2="12"></line>
+            <polyline points="12 5 19 12 12 19"></polyline>
+          </svg>
+        </span>
+        <span class="system-text">
+          <span class="system-user" data-uid="${escapeHtml(entry.userId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.userId)}">${escapeHtml(entry.userName)}</span>
+          joined the VC.
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+        </span>
+      `;
+    } else if (entry.eventType === 'leave') {
+      const color = getUserColor(entry.userId);
+      row.innerHTML = `
+        <span class="system-icon leave" title="Left VC">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="19" y1="12" x2="5" y2="12"></line>
+            <polyline points="12 19 5 12 12 5"></polyline>
+          </svg>
+        </span>
+        <span class="system-text">
+          <span class="system-user" data-uid="${escapeHtml(entry.userId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.userId)}">${escapeHtml(entry.userName)}</span>
+          left the VC.
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+        </span>
+      `;
+    } else if (entry.eventType === 'rename') {
+      row.innerHTML = `
+        <span class="system-icon rename" title="Channel Renamed">
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 20h9"></path>
+            <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+          </svg>
+        </span>
+        <span class="system-text">
+          Renamed channel from <strong>${escapeHtml(entry.oldName)}</strong> to <strong>${escapeHtml(entry.newName)}</strong>.
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+        </span>
+      `;
+    } else {
+      row.innerHTML = `
+        <span class="system-icon">&bull;</span>
+        <span class="system-text">
+          ${escapeHtml(entry.text)}
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+        </span>
+      `;
+    }
+
+    return row;
+  }
+
+  function buildMessageRow(entry, isGroupStart, peopleById, blobMap, searchRegex, mentionRegex) {
+    const row = document.createElement('div');
+    row.className = 'msg-row';
+    if (isGroupStart) row.classList.add('group-start');
+    if (entry.reply) row.classList.add('has-reply');
+    if (entry.deletedAtUtc) row.classList.add('is-deleted');
+    row.dataset.entryIndex = String(entry.index);
+    row.id = `msg-${entry.index}`;
+
+    const color = getUserColor(entry.authorId, entry.isBot);
+    const timeShort = formatTimeShort(entry.timestamp);
+    const timeFull = formatTimeFull(entry.timestamp);
+
+    let html = '';
+
+    // Reply Preview
+    if (entry.reply) {
+      if (entry.reply.targetMessage) {
+        const target = entry.reply.targetMessage;
+        const targetColor = getUserColor(target.authorId, target.isBot);
+        const targetAvatar = getAvatarDataUri(target.authorId, target.authorName, state.pfpStyle);
+        let snippet = target.content || '';
+        if (!snippet && target.files && target.files.length) snippet = `📎 ${target.files[0].name}`;
+        if (!snippet && target.stickers && target.stickers.length) snippet = `Sticker: ${target.stickers[0].name}`;
+        if (!snippet && target.embeds && target.embeds.length) snippet = target.embeds[0].title || '[Embed]';
+        snippet = snippet.replace(/\s+/g, ' ').trim();
+        if (snippet.length > 90) snippet = snippet.slice(0, 90) + '…';
+
+        html += `
+          <div class="msg-reply" data-jump-index="${target.index}" title="Jump to original message">
+            <img class="reply-avatar" src="${targetAvatar}" alt="" />
+            <span class="reply-author" style="color:${targetColor}">@${escapeHtml(target.authorName)}</span>
+            <span class="reply-snippet">${escapeHtml(snippet || '(empty message)')}</span>
+          </div>
+        `;
+      } else if (entry.reply.type === 'user') {
+        html += `
+          <div class="msg-reply">
+            <span class="reply-author">@${escapeHtml(entry.reply.authorName)}</span>
+            <span class="reply-snippet">Original message (${escapeHtml(entry.reply.timestampUtc)} UTC)</span>
+          </div>
+        `;
+      } else {
+        html += `
+          <div class="msg-reply">
+            <span class="reply-snippet"><em>Original message unavailable (ID: ${escapeHtml(entry.reply.messageId)})</em></span>
+          </div>
+        `;
+      }
+    }
+
+    // Avatar + Header OR Gutter Time
+    if (isGroupStart) {
+      const avatarUri = getAvatarDataUri(entry.authorId, entry.authorName, state.pfpStyle);
+      html += `
+        <div class="msg-avatar" data-uid="${escapeHtml(entry.authorId)}" title="${escapeHtml(entry.authorName)} (${escapeHtml(entry.authorId)})">
+          <img src="${avatarUri}" alt="" />
+        </div>
+        <div class="msg-header">
+          <span class="msg-author" data-uid="${escapeHtml(entry.authorId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.authorId)}">${escapeHtml(entry.authorName)}</span>
+          ${entry.isBot ? '<span class="bot-badge">APP</span>' : ''}
+          <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          ${entry.deletedAt ? `<span class="deleted-badge" title="Deleted at ${escapeHtml(formatTimeFull(entry.deletedAt))}">Deleted ${escapeHtml(formatTimeShort(entry.deletedAt))}</span>` : ''}
+        </div>
+      `;
+    } else {
+      html += `<span class="msg-gutter-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>`;
+    }
+
+    // Message Content (or Forwarded)
+    if (entry.content) {
+      const formatted = formatDiscordText(entry.content, peopleById, searchRegex, mentionRegex);
+      const editedTag = entry.isEdited
+        ? `<span class="edited-tag" data-toggle-edit="1" title="${entry.editHistory.length ? 'Click to view edit history' : 'Edited'}">(edited)</span>`
+        : '';
+
+      if (entry.isForwarded) {
+        html += `
+          <div class="forwarded-box">
+            <div class="forwarded-label">↪ Forwarded</div>
+            <div class="msg-content">${formatted}${editedTag}</div>
+          </div>
+        `;
+      } else {
+        html += `<div class="msg-content">${formatted}${editedTag}</div>`;
+      }
+    } else if (entry.isEdited) {
+      html += `<div class="msg-content"><span class="edited-tag" data-toggle-edit="1">(edited)</span></div>`;
+    }
+
+    // Edit History (hidden by default, toggled via "(edited)")
+    if (entry.editHistory && entry.editHistory.length > 0) {
+      const itemsHtml = entry.editHistory.map((h) => {
+        const t = h.timestamp ? formatTimeFull(h.timestamp) : h.timestampUtc;
+        return `
+          <div class="edit-history-item">
+            <div class="edit-history-meta">Before edit at ${escapeHtml(t)}</div>
+            <div class="edit-history-body">${escapeHtml(h.text || '(empty)')}</div>
+          </div>
+        `;
+      }).join('');
+      html += `<div class="edit-history hidden">${itemsHtml}</div>`;
+    }
+
+    // Embeds
+    if (entry.embeds && entry.embeds.length > 0) {
+      for (const emb of entry.embeds) {
+        const bodyHtml = formatDiscordText(emb.body, peopleById, searchRegex, mentionRegex);
+        html += `
+          <div class="embed-card" style="border-left-color:${escapeHtml(emb.color)}">
+            ${emb.title ? `<div class="embed-title">${escapeHtml(emb.title)}</div>` : ''}
+            ${emb.body ? `<div class="embed-body">${bodyHtml}</div>` : ''}
+            ${emb.footer ? `<div class="embed-footer">${escapeHtml(emb.footer)}</div>` : ''}
+          </div>
+        `;
+      }
+    }
+
+    // Stickers
+    if (entry.stickers && entry.stickers.length > 0) {
+      for (const st of entry.stickers) {
+        html += `
+          <div class="sticker-chip">
+            <span class="sticker-label">Sticker</span>
+            <span>${escapeHtml(st.name)}</span>
+          </div>
+        `;
+      }
+    }
+
+    // Files / Attachments
+    if (entry.files && entry.files.length > 0) {
+      html += '<div class="attachments-wrap">';
+      for (const f of entry.files) {
+        const url = resolveAttachmentUrl(f, blobMap);
+        const lowerName = (f.name || '').toLowerCase();
+        const isImg = /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(lowerName);
+        const isVid = /\.(mp4|webm|mov|mkv)$/.test(lowerName);
+        const isAudio = /\.(mp3|wav|ogg|m4a|flac)$/.test(lowerName);
+
+        if (url && isImg) {
+          html += `<img class="attachment-media-img" src="${url}" alt="${escapeHtml(f.name)}" data-lightbox-caption="${escapeHtml(f.name)} (${escapeHtml(f.size)})" />`;
+        } else if (url && isVid) {
+          html += `<video class="attachment-media-video" controls src="${url}"></video>`;
+        } else if (url && isAudio) {
+          html += `<audio controls src="${url}"></audio>`;
+        } else {
+          html += `
+            <div class="attachment-card">
+              <span class="attachment-icon">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path>
+                  <polyline points="13 2 13 9 20 9"></polyline>
+                </svg>
+              </span>
+              <div class="attachment-info">
+                <div class="attachment-name">${url ? `<a href="${url}" download="${escapeHtml(f.name)}">${escapeHtml(f.name)}</a>` : escapeHtml(f.name)}</div>
+                <div class="attachment-meta">${escapeHtml(f.size)} · ${escapeHtml(f.path)}</div>
+              </div>
+            </div>
+          `;
+        }
+      }
+      html += '</div>';
+    }
+
+    row.innerHTML = html;
+    return row;
+  }
+
+  // Rendering: Right Member Sidebar
+  function renderMemberSidebar(people) {
+    if (!people || !people.length) {
+      el.memberList.innerHTML = '<div class="member-empty">No participants found.</div>';
+      return;
+    }
+
+    const owners = people.filter((p) => p.isOwner);
+    const bots = people.filter((p) => p.isBot && !p.isOwner);
+    const members = people.filter((p) => !p.isOwner && !p.isBot);
+
+    const frag = document.createDocumentFragment();
+
+    const appendGroup = (title, list) => {
+      if (!list.length) return;
+      const h = document.createElement('div');
+      h.className = 'member-group-title';
+      h.textContent = `${title} — ${list.length}`;
+      frag.appendChild(h);
+
+      for (const p of list) {
+        const item = document.createElement('div');
+        item.className = 'member-item' + (state.filterUserId === p.id ? ' selected' : '');
+        const color = getUserColor(p.id, p.isBot);
+        const avatar = getAvatarDataUri(p.id, p.name, state.pfpStyle);
+        item.title = `Click to filter by ${p.name}\nDiscord ID: ${p.id}`;
+
+        item.innerHTML = `
+          <img class="member-avatar" src="${avatar}" alt="" />
+          <div class="member-info">
+            <div class="member-name-row">
+              <span class="member-name" style="color:${color}">${escapeHtml(p.name)}</span>
+              ${p.isOwner ? '<span class="owner-crown" title="VC Owner">👑</span>' : ''}
+              ${p.isBot ? '<span class="bot-badge">APP</span>' : ''}
+            </div>
+            <div class="member-sub">${escapeHtml(p.id)}</div>
+          </div>
+          ${p.messageCount > 0 ? `<span class="member-count" title="${p.messageCount} messages">${p.messageCount}</span>` : ''}
+        `;
+
+        item.addEventListener('click', () => toggleUserFilter(p.id));
+        frag.appendChild(item);
+      }
+    };
+
+    appendGroup('VC Owner', owners);
+    appendGroup('Bots', bots);
+    appendGroup('Participants', members);
+
+    el.memberList.innerHTML = '';
+    el.memberList.appendChild(frag);
+  }
+
+  function toggleUserFilter(uid) {
+    if (!uid) return;
+    state.filterUserId = state.filterUserId === uid ? null : uid;
+    renderActiveTranscript();
+  }
+
+  function openLightbox(src, caption) {
+    el.lightboxImg.src = src;
+    el.lightboxCaption.textContent = caption;
+    el.lightbox.classList.remove('hidden');
+  }
+
+  function closeLightbox() {
+    el.lightbox.classList.add('hidden');
+    el.lightboxImg.src = '';
+  }
+
+  // Initialize controls & events
+  function init() {
+    // Populate timezones
+    for (const tz of TIMEZONE_OPTIONS) {
+      const opt = document.createElement('option');
+      opt.value = tz.value;
+      opt.textContent = tz.label;
+      el.timezoneSelect.appendChild(opt);
+    }
+    el.timezoneSelect.value = TIMEZONE_OPTIONS.some((t) => t.value === state.timezone)
+      ? state.timezone
+      : 'LOCAL';
+
+    el.btnClockFormat.textContent = state.hour12 ? '12h' : '24h';
+    el.pfpStyleSelect.value = state.pfpStyle;
+
+    // File pickers
+    const openPicker = () => {
+      el.fileInput.value = '';
+      el.fileInput.click();
+    };
+    el.btnAddFile.addEventListener('click', openPicker);
+    el.btnOpenPicker.addEventListener('click', openPicker);
+    el.btnHeroOpen.addEventListener('click', openPicker);
+    el.fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
+
+    // Drag & Drop
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragDepth++;
+      el.dragOverlay.classList.remove('hidden');
+    });
+    window.addEventListener('dragover', (e) => {
+      e.preventDefault();
+    });
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) el.dragOverlay.classList.add('hidden');
+    });
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      el.dragOverlay.classList.add('hidden');
+      if (e.dataTransfer && e.dataTransfer.files) {
+        handleFiles(e.dataTransfer.files);
+      }
+    });
+
+    // Timezone & Clock
+    el.timezoneSelect.addEventListener('change', () => {
+      state.timezone = el.timezoneSelect.value;
+      localStorage.setItem('nfd_tz', state.timezone);
+      renderActiveTranscript();
+    });
+
+    el.btnClockFormat.addEventListener('click', () => {
+      state.hour12 = !state.hour12;
+      localStorage.setItem('nfd_hour12', String(state.hour12));
+      el.btnClockFormat.textContent = state.hour12 ? '12h' : '24h';
+      renderActiveTranscript();
+    });
+
+    // PFP Style
+    el.pfpStyleSelect.addEventListener('change', () => {
+      state.pfpStyle = el.pfpStyleSelect.value;
+      localStorage.setItem('nfd_pfp_style', state.pfpStyle);
+      renderIdDemo();
+      renderActiveTranscript();
+    });
+
+    // Deterministic Discord ID Demo
+    if (el.demoIdInput) {
+      el.demoIdInput.addEventListener('input', renderIdDemo);
+    }
+    if (el.btnDemoRandom) {
+      el.btnDemoRandom.addEventListener('click', () => {
+        demoCursor = (demoCursor + 1) % DEMO_EXAMPLES.length;
+        el.demoIdInput.value = DEMO_EXAMPLES[demoCursor].id;
+        renderIdDemo();
+      });
+    }
+    renderIdDemo();
+
+    // Toggles
+    el.btnToggleSystem.addEventListener('click', () => {
+      state.showSystem = !state.showSystem;
+      el.btnToggleSystem.classList.toggle('active', state.showSystem);
+      renderActiveTranscript();
+    });
+
+    el.btnToggleDeleted.addEventListener('click', () => {
+      state.showDeleted = !state.showDeleted;
+      el.btnToggleDeleted.classList.toggle('active', state.showDeleted);
+      renderActiveTranscript();
+    });
+
+    // Mobile drawer helpers
+    const syncBackdrop = () => {
+      if (!el.mobileBackdrop) return;
+      const anyOpen =
+        el.sidebarLeft.classList.contains('open') ||
+        el.memberSidebar.classList.contains('force-open');
+      el.mobileBackdrop.classList.toggle('hidden', !anyOpen);
+    };
+
+    const closeDrawers = () => {
+      el.sidebarLeft.classList.remove('open');
+      el.memberSidebar.classList.remove('force-open');
+      if (window.innerWidth <= 1020) {
+        state.showMembers = false;
+        el.btnToggleMembers.classList.remove('active');
+      }
+      syncBackdrop();
+    };
+
+    if (window.innerWidth <= 1020) {
+      state.showMembers = false;
+      el.btnToggleMembers.classList.remove('active');
+    }
+
+    if (el.mobileBackdrop) {
+      el.mobileBackdrop.addEventListener('click', closeDrawers);
+    }
+
+    // Delegated click handler for all messages (zero per-message listeners)
+    el.messagesList.addEventListener('click', (e) => {
+      const replyEl = e.target.closest('.msg-reply[data-jump-index]');
+      if (replyEl) {
+        const targetIdx = replyEl.getAttribute('data-jump-index');
+        const targetEl = document.getElementById(`msg-${targetIdx}`);
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          targetEl.classList.remove('flash-highlight');
+          void targetEl.offsetWidth;
+          targetEl.classList.add('flash-highlight');
+        }
+        return;
+      }
+
+      const editToggle = e.target.closest('[data-toggle-edit]');
+      if (editToggle) {
+        const msgRow = editToggle.closest('.msg-row');
+        const drawer = msgRow && msgRow.querySelector('.edit-history');
+        if (drawer) drawer.classList.toggle('hidden');
+        return;
+      }
+
+      const imgEl = e.target.closest('.attachment-media-img');
+      if (imgEl) {
+        openLightbox(imgEl.src, imgEl.getAttribute('data-lightbox-caption') || '');
+        return;
+      }
+
+      const userNode = e.target.closest('[data-uid]');
+      if (userNode) {
+        toggleUserFilter(userNode.getAttribute('data-uid'));
+      }
+    });
+
+    el.btnToggleMembers.addEventListener('click', () => {
+      state.showMembers = !state.showMembers;
+      el.btnToggleMembers.classList.toggle('active', state.showMembers);
+      if (window.innerWidth <= 1020) {
+        if (state.showMembers) el.sidebarLeft.classList.remove('open');
+        el.memberSidebar.classList.toggle('force-open', state.showMembers);
+        syncBackdrop();
+      } else {
+        el.memberSidebar.classList.toggle('hidden', !state.showMembers);
+      }
+    });
+
+    el.btnToggleLeft.addEventListener('click', () => {
+      const willOpen = !el.sidebarLeft.classList.contains('open');
+      if (willOpen) {
+        el.memberSidebar.classList.remove('force-open');
+        if (window.innerWidth <= 1020) {
+          state.showMembers = false;
+          el.btnToggleMembers.classList.remove('active');
+        }
+      }
+      el.sidebarLeft.classList.toggle('open', willOpen);
+      syncBackdrop();
+    });
+
+    // Search
+    let searchTimer = null;
+    el.searchInput.addEventListener('input', () => {
+      state.searchQuery = el.searchInput.value;
+      el.btnClearSearch.classList.toggle('hidden', !state.searchQuery);
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => renderActiveTranscript(), 120);
+    });
+
+    el.btnClearSearch.addEventListener('click', () => {
+      state.searchQuery = '';
+      el.searchInput.value = '';
+      el.btnClearSearch.classList.add('hidden');
+      renderActiveTranscript();
+    });
+
+    el.btnClearFilters.addEventListener('click', () => {
+      state.filterUserId = null;
+      state.searchQuery = '';
+      el.searchInput.value = '';
+      el.btnClearSearch.classList.add('hidden');
+      renderActiveTranscript();
+    });
+
+    // Lightbox
+    el.lightboxClose.addEventListener('click', closeLightbox);
+    el.lightbox.addEventListener('click', (e) => {
+      if (e.target === el.lightbox) closeLightbox();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') closeLightbox();
+    });
+  }
+
+  init();
+})();
