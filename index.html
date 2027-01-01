@@ -90,6 +90,7 @@
           <div class="control-group" title="Display timezone (transcripts are logged in UTC)">
             <select id="timezoneSelect" class="discord-select" aria-label="Timezone"></select>
             <button id="btnClockFormat" class="pill-btn" title="Toggle 12-hour / 24-hour clock">12h</button>
+            <button id="btnDetailedTime" class="pill-btn" title="Toggle detailed timestamps (e.g. Sunday, December 29, 2026 at 5:35 PM)">Detailed</button>
           </div>
 
           <div class="control-group" title="Deterministic profile picture style">
@@ -121,6 +122,14 @@
             <input type="text" id="searchInput" placeholder="Search messages..." autocomplete="off" />
             <button id="btnClearSearch" class="search-clear hidden" title="Clear search">&times;</button>
           </div>
+
+          <button id="btnOverview" class="icon-btn hidden" title="VC Chat Overview & Statistics">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="6" y1="20" x2="6" y2="14"></line>
+            </svg>
+          </button>
 
           <button id="btnToggleMembers" class="icon-btn active" title="Toggle Member List">
             <svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor">
@@ -184,16 +193,17 @@
                   <ol class="steps-list">
                     <li>
                       <span class="step-num">1</span>
-                      <span>Go to the <span class="channel-mention">#vc-transcripts</span> (or log) channel.</span>
+                      <span>
+                        Go to <span class="channel-mention">#vc-transcripts</span> for
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>
+                        or <span class="channel-mention">#quark-logs</span> for
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>.
+                      </span>
                     </li>
                     <li>
                       <span class="step-num">2</span>
                       <span>
-                        On the transcript <code>.txt</code> file sent by
-                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>
-                        or
-                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>,
-                        click the three dots <code>...</code> and download it.
+                        On the transcript <code>.txt</code> file sent by either bot, click the three dots <code>...</code> and download it (same method for both).
                       </span>
                     </li>
                     <li>
@@ -235,6 +245,94 @@
                       </div>
                     </div>
                   </div>
+                </div>
+              </div>
+
+              <!-- Feature Comparison Table: Mr. Nightfall vs Quark -->
+              <div class="info-card comparison-card">
+                <h3 class="info-card-title">Mr. Nightfall vs Quark Log Comparison</h3>
+                <div class="comparison-table-wrap">
+                  <table class="comparison-table">
+                    <thead>
+                      <tr>
+                        <th>Feature</th>
+                        <th class="col-bot">
+                          <span class="inline-bot-ref">
+                            <img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="16" height="16" />
+                            <span>Mr. Nightfall</span>
+                          </span>
+                        </th>
+                        <th class="col-bot">
+                          <span class="inline-bot-ref">
+                            <img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="16" height="16" />
+                            <span>Quark</span>
+                          </span>
+                        </th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td>Messages, User IDs, Channel Name &amp; UTC Timestamps</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                      </tr>
+                      <tr>
+                        <td>VC Owner, VC Type (<code>TBS</code>/<code>TBRS</code>) &amp; Session Header</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>VC Join / Leave Events &amp; Connected Duration Stats</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Channel Rename Notices</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Message Replies &amp; Click-to-Jump Context</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Edited Messages &amp; Before-Edit History</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Deleted Message Timestamps &amp; Badges</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Full Embed Content (Titles, Descriptions &amp; Footers)</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Only [embed] placeholder">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Forwarded Messages &amp; Sticker Names</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Only [sticker] placeholder">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Attachment File Sizes &amp; <code>.zip</code> Media Bundles</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Filenames only">✕</span></td>
+                      </tr>
+                      <tr>
+                        <td>Emoji Reactions &amp; Initial Reactor Tracking</td>
+                        <td class="col-bot"><span class="cmp-no" title="Not included">✕</span></td>
+                        <td class="col-bot"><span class="cmp-yes" title="Supported">✓</span></td>
+                      </tr>
+                      <tr>
+                        <td>Server Display Names / Nicknames</td>
+                        <td class="col-bot"><span class="cmp-yes" title="Logs server display names">✓</span></td>
+                        <td class="col-bot"><span class="cmp-no" title="Logs Discord @username handles only">✕</span></td>
+                      </tr>
+                    </tbody>
+                  </table>
                 </div>
               </div>
 
@@ -287,6 +385,20 @@
     <div class="drag-overlay-box">
       <div class="drag-overlay-title">Drop Transcript Here</div>
       <div class="drag-overlay-sub">Supports Mr. Nightfall &amp; Quark <code>.txt</code> logs and <code>.zip</code> bundles</div>
+    </div>
+  </div>
+
+  <!-- VC Chat Overview Modal -->
+  <div id="overviewModal" class="overview-modal hidden" role="dialog" aria-modal="true" aria-labelledby="overviewModalTitle">
+    <div class="overview-dialog">
+      <div class="overview-header">
+        <div class="overview-header-left">
+          <h2 id="overviewModalTitle" class="overview-title">VC Chat Overview</h2>
+          <span id="overviewSubtitle" class="overview-subtitle"></span>
+        </div>
+        <button id="btnCloseOverview" class="overview-close" title="Close overview">&times;</button>
+      </div>
+      <div id="overviewBody" class="overview-body"></div>
     </div>
   </div>
 

@@ -47,6 +47,7 @@
     activeId: null,
     timezone: localStorage.getItem('nfd_tz') || 'LOCAL',
     hour12: localStorage.getItem('nfd_hour12') !== 'false',
+    detailedTimestamps: localStorage.getItem('nfd_detailed_ts') === 'true',
     pfpStyle: localStorage.getItem('nfd_pfp_style') || 'shapes',
     showSystem: true,
     showDeleted: true,
@@ -72,10 +73,16 @@
     channelMetaText: document.getElementById('channelMetaText'),
     timezoneSelect: document.getElementById('timezoneSelect'),
     btnClockFormat: document.getElementById('btnClockFormat'),
+    btnDetailedTime: document.getElementById('btnDetailedTime'),
     pfpStyleSelect: document.getElementById('pfpStyleSelect'),
     btnToggleSystem: document.getElementById('btnToggleSystem'),
     btnToggleDeleted: document.getElementById('btnToggleDeleted'),
+    btnOverview: document.getElementById('btnOverview'),
     btnToggleMembers: document.getElementById('btnToggleMembers'),
+    overviewModal: document.getElementById('overviewModal'),
+    overviewSubtitle: document.getElementById('overviewSubtitle'),
+    overviewBody: document.getElementById('overviewBody'),
+    btnCloseOverview: document.getElementById('btnCloseOverview'),
     searchInput: document.getElementById('searchInput'),
     btnClearSearch: document.getElementById('btnClearSearch'),
     filterBanner: document.getElementById('filterBanner'),
@@ -173,6 +180,13 @@
           year: 'numeric',
           month: 'long',
           day: 'numeric'
+        }),
+        detailedDate: new Intl.DateTimeFormat('en-US', {
+          timeZone: tz,
+          weekday: 'long',
+          month: 'long',
+          day: 'numeric',
+          year: 'numeric'
         })
       };
     } catch {
@@ -185,6 +199,27 @@
     if (!date) return '';
     const f = getFormatters();
     return f ? f.short.format(date) : date.toISOString().slice(11, 16);
+  }
+
+  function formatTimeDetailed(date) {
+    if (!date) return '';
+    const f = getFormatters();
+    if (!f) return date.toISOString();
+    return `${f.detailedDate.format(date)} at ${f.short.format(date)}`;
+  }
+
+  function formatMessageTimestamp(date) {
+    return state.detailedTimestamps ? formatTimeDetailed(date) : formatTimeShort(date);
+  }
+
+  function formatDurationMs(ms) {
+    const totalSec = Math.max(0, Math.round(ms / 1000));
+    const hrs = Math.floor(totalSec / 3600);
+    const mins = Math.floor((totalSec % 3600) / 60);
+    const secs = totalSec % 60;
+    if (hrs > 0) return `${hrs}h ${mins}m`;
+    if (mins > 0) return `${mins}m ${secs}s`;
+    return `${secs}s`;
   }
 
   function formatTimeFull(date) {
@@ -514,6 +549,8 @@
       el.channelMetaDivider.classList.add('hidden');
       el.channelMetaText.textContent = '';
       el.filterBanner.classList.add('hidden');
+      if (el.btnOverview) el.btnOverview.classList.add('hidden');
+      closeOverview();
       el.memberList.innerHTML = '<div class="member-empty">Load a transcript to see participants.</div>';
       return;
     }
@@ -523,6 +560,7 @@
 
     el.emptyState.classList.add('hidden');
     el.transcriptContent.classList.remove('hidden');
+    if (el.btnOverview) el.btnOverview.classList.remove('hidden');
 
     // Header
     el.channelTitle.textContent = meta.title;
@@ -584,6 +622,14 @@
             <span class="inline-bot-ref"><img class="bot-inline-icon" src="${srcInfo.icon}" alt="${escapeHtml(srcInfo.label)}" width="15" height="15" /><strong>${escapeHtml(srcInfo.label)}</strong></span>${meta.ownerName ? ` · Hosted by <strong style="color:${ownerColor}">${escapeHtml(meta.ownerName)}</strong>` : ''}
           </p>
         </div>
+        <button type="button" class="welcome-overview-btn" data-open-overview="1" title="Open VC Chat Overview & Statistics">
+          <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <line x1="18" y1="20" x2="18" y2="10"></line>
+            <line x1="12" y1="20" x2="12" y2="4"></line>
+            <line x1="6" y1="20" x2="6" y2="14"></line>
+          </svg>
+          <span>VC Overview</span>
+        </button>
       </div>
       <div class="welcome-grid">
         <span><strong>Start:</strong> ${escapeHtml(startStr)}</span>
@@ -739,7 +785,7 @@
     row.className = 'system-row';
     row.dataset.entryIndex = String(entry.index);
 
-    const timeShort = formatTimeShort(entry.timestamp);
+    const timeDisplay = formatMessageTimestamp(entry.timestamp);
     const timeFull = formatTimeFull(entry.timestamp);
 
     if (entry.eventType === 'join') {
@@ -754,7 +800,7 @@
         <span class="system-text">
           <span class="system-user" data-uid="${escapeHtml(entry.userId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.userId)}">${escapeHtml(entry.userName)}</span>
           joined the VC.
-          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
         </span>
       `;
     } else if (entry.eventType === 'leave') {
@@ -769,7 +815,7 @@
         <span class="system-text">
           <span class="system-user" data-uid="${escapeHtml(entry.userId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.userId)}">${escapeHtml(entry.userName)}</span>
           left the VC.
-          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
         </span>
       `;
     } else if (entry.eventType === 'rename') {
@@ -782,7 +828,7 @@
         </span>
         <span class="system-text">
           Renamed channel from <strong>${escapeHtml(entry.oldName)}</strong> to <strong>${escapeHtml(entry.newName)}</strong>.
-          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
         </span>
       `;
     } else {
@@ -790,7 +836,7 @@
         <span class="system-icon">&bull;</span>
         <span class="system-text">
           ${escapeHtml(entry.text)}
-          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          <span class="system-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
         </span>
       `;
     }
@@ -809,6 +855,7 @@
 
     const color = getUserColor(entry.authorId, entry.isBot);
     const timeShort = formatTimeShort(entry.timestamp);
+    const timeDisplay = formatMessageTimestamp(entry.timestamp);
     const timeFull = formatTimeFull(entry.timestamp);
 
     let html = '';
@@ -859,7 +906,7 @@
         <div class="msg-header">
           <span class="msg-author" data-uid="${escapeHtml(entry.authorId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.authorId)}">${escapeHtml(entry.authorName)}</span>
           ${entry.isBot ? '<span class="bot-badge">APP</span>' : ''}
-          <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>
+          <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
           ${entry.deletedAt ? `<span class="deleted-badge" title="Deleted at ${escapeHtml(formatTimeFull(entry.deletedAt))}">Deleted ${escapeHtml(formatTimeShort(entry.deletedAt))}</span>` : ''}
         </div>
       `;
@@ -1068,6 +1115,411 @@
     el.lightboxImg.src = '';
   }
 
+  // VC Chat Overview Analytics
+  function computeTranscriptOverview(data) {
+    const { meta, entries, people, peopleById, stats } = data;
+
+    let firstTs = meta.startDate ? meta.startDate.getTime() : null;
+    let lastTs = meta.endDate ? meta.endDate.getTime() : null;
+    for (const e of entries) {
+      if (!e.timestamp) continue;
+      const t = e.timestamp.getTime();
+      if (firstTs === null || t < firstTs) firstTs = t;
+      if (lastTs === null || t > lastTs) lastTs = t;
+    }
+    const sessionStartMs = firstTs || 0;
+    const sessionEndMs = lastTs || sessionStartMs;
+    const sessionDurationMs = Math.max(0, sessionEndMs - sessionStartMs);
+
+    let humanMessages = 0;
+    let botMessages = 0;
+    let replyCount = 0;
+    let editedCount = 0;
+    let deletedCount = 0;
+    let embedCount = 0;
+    let stickerCount = 0;
+    let reactionCount = 0;
+    let joinEvents = 0;
+    let leaveEvents = 0;
+    let renameEvents = 0;
+
+    const reactionMap = new Map(); // key -> { emoji, url, isCustom, count }
+
+    // VC connected duration tracking (for logs with join/leave events)
+    const activeSince = new Map(); // uid -> ms
+    const voiceStats = new Map(); // uid -> { id, name, totalMs, joins, leaves }
+    const concurrencyPoints = []; // [{ t, count }]
+    let peakConcurrent = 0;
+
+    const getVoiceRec = (uid, name) => {
+      let r = voiceStats.get(uid);
+      if (!r) {
+        const p = peopleById.get(uid);
+        r = { id: uid, name: (p && p.name) || name || uid, totalMs: 0, joins: 0, leaves: 0 };
+        voiceStats.set(uid, r);
+      }
+      return r;
+    };
+
+    for (const e of entries) {
+      const t = e.timestamp ? e.timestamp.getTime() : sessionStartMs;
+      if (e.kind === 'system') {
+        if (e.eventType === 'join') {
+          joinEvents++;
+          const rec = getVoiceRec(e.userId, e.userName);
+          rec.joins++;
+          if (!activeSince.has(e.userId)) {
+            activeSince.set(e.userId, t);
+          }
+          const c = activeSince.size;
+          if (c > peakConcurrent) peakConcurrent = c;
+          concurrencyPoints.push({ t, count: c });
+        } else if (e.eventType === 'leave') {
+          leaveEvents++;
+          const rec = getVoiceRec(e.userId, e.userName);
+          rec.leaves++;
+          const start = activeSince.has(e.userId) ? activeSince.get(e.userId) : sessionStartMs;
+          rec.totalMs += Math.max(0, t - start);
+          activeSince.delete(e.userId);
+          concurrencyPoints.push({ t, count: activeSince.size });
+        } else if (e.eventType === 'rename') {
+          renameEvents++;
+        }
+      } else if (e.kind === 'message') {
+        if (e.isBot) botMessages++;
+        else humanMessages++;
+        if (e.reply) replyCount++;
+        if (e.isEdited) editedCount++;
+        if (e.deletedAtUtc) deletedCount++;
+        if (e.embeds) embedCount += e.embeds.length;
+        if (e.stickers) stickerCount += e.stickers.length;
+        if (e.reactions && e.reactions.length) {
+          for (const r of e.reactions) {
+            reactionCount++;
+            const key = r.isCustom ? `c:${r.emoji}:${r.url}` : `u:${r.emoji}`;
+            let agg = reactionMap.get(key);
+            if (!agg) {
+              agg = { emoji: r.emoji, url: r.url, isCustom: r.isCustom, count: 0 };
+              reactionMap.set(key, agg);
+            }
+            agg.count++;
+          }
+        }
+      }
+    }
+
+    // Close any users still connected at sessionEndMs
+    for (const [uid, start] of activeSince.entries()) {
+      const rec = getVoiceRec(uid, '');
+      rec.totalMs += Math.max(0, sessionEndMs - start);
+    }
+
+    const hasVoiceDuration = joinEvents > 0 || leaveEvents > 0;
+    const voiceLeaderboard = Array.from(voiceStats.values())
+      .filter((r) => r.totalMs > 0 || r.joins > 0)
+      .sort((a, b) => b.totalMs - a.totalMs || b.joins - a.joins);
+
+    // Activity over time buckets (auto-scaled between 8 and 24 buckets)
+    const candidateMinutes = [1, 2, 5, 10, 15, 20, 30, 60, 120];
+    const durMin = Math.max(1, sessionDurationMs / 60000);
+    let bucketMin = candidateMinutes[candidateMinutes.length - 1];
+    for (const m of candidateMinutes) {
+      if (durMin / m <= 24) {
+        bucketMin = m;
+        break;
+      }
+    }
+    const bucketMs = bucketMin * 60000;
+    const numBuckets = Math.max(1, Math.ceil((sessionDurationMs + 1) / bucketMs));
+    const buckets = Array.from({ length: numBuckets }, (_, i) => ({
+      startMs: sessionStartMs + i * bucketMs,
+      endMs: sessionStartMs + (i + 1) * bucketMs,
+      human: 0,
+      bot: 0,
+      total: 0
+    }));
+
+    for (const e of entries) {
+      if (e.kind !== 'message' || !e.timestamp) continue;
+      const idx = Math.min(numBuckets - 1, Math.max(0, Math.floor((e.timestamp.getTime() - sessionStartMs) / bucketMs)));
+      if (e.isBot) buckets[idx].bot++;
+      else buckets[idx].human++;
+      buckets[idx].total++;
+    }
+
+    const topChatters = people
+      .filter((p) => p.messageCount > 0)
+      .slice()
+      .sort((a, b) => b.messageCount - a.messageCount);
+
+    const topReactions = Array.from(reactionMap.values())
+      .sort((a, b) => b.count - a.count)
+      .slice(0, 12);
+
+    const msgsPerMin = sessionDurationMs >= 60000
+      ? (stats.messageCount / (sessionDurationMs / 60000)).toFixed(1)
+      : String(stats.messageCount);
+
+    return {
+      sessionStartMs,
+      sessionEndMs,
+      sessionDurationMs,
+      humanMessages,
+      botMessages,
+      replyCount,
+      editedCount,
+      deletedCount,
+      embedCount,
+      stickerCount,
+      reactionCount,
+      joinEvents,
+      leaveEvents,
+      renameEvents,
+      hasVoiceDuration,
+      peakConcurrent,
+      concurrencyPoints,
+      voiceLeaderboard,
+      bucketMin,
+      buckets,
+      topChatters,
+      topReactions,
+      msgsPerMin
+    };
+  }
+
+  function buildActivityChartSvg(buckets) {
+    const maxVal = Math.max(1, ...buckets.map((b) => b.total));
+    const width = 640;
+    const height = 156;
+    const padL = 28;
+    const padR = 10;
+    const padT = 12;
+    const padB = 26;
+    const plotW = width - padL - padR;
+    const plotH = height - padT - padB;
+    const step = plotW / buckets.length;
+    const barW = Math.max(4, Math.min(28, step - 4));
+
+    let bars = '';
+    for (let i = 0; i < buckets.length; i++) {
+      const b = buckets[i];
+      const x = padL + i * step + (step - barW) / 2;
+      const totalH = (b.total / maxVal) * plotH;
+      const humanH = (b.human / maxVal) * plotH;
+      const botH = totalH - humanH;
+      const yHuman = padT + plotH - humanH;
+      const yBot = yHuman - botH;
+      const rangeLabel = `${formatTimeShort(new Date(b.startMs))} – ${formatTimeShort(new Date(b.endMs))}`;
+      const tip = `${rangeLabel}: ${b.total} msgs (${b.human} human, ${b.bot} bot)`;
+
+      bars += `<g class="ov-bar-group"><title>${escapeHtml(tip)}</title>`;
+      if (botH > 0) {
+        bars += `<rect x="${x.toFixed(1)}" y="${yBot.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, botH).toFixed(1)}" rx="2" fill="#4e5058" />`;
+      }
+      if (humanH > 0) {
+        bars += `<rect x="${x.toFixed(1)}" y="${yHuman.toFixed(1)}" width="${barW.toFixed(1)}" height="${Math.max(1, humanH).toFixed(1)}" rx="2" fill="#5865f2" />`;
+      }
+      bars += `</g>`;
+    }
+
+    // X-axis labels (start, middle, end)
+    const labelIndices = buckets.length <= 3
+      ? buckets.map((_, i) => i)
+      : [0, Math.floor((buckets.length - 1) / 2), buckets.length - 1];
+    let xLabels = '';
+    for (const idx of new Set(labelIndices)) {
+      const x = padL + idx * step + step / 2;
+      const lbl = formatTimeShort(new Date(buckets[idx].startMs));
+      xLabels += `<text x="${x.toFixed(1)}" y="${height - 7}" text-anchor="middle" fill="#949ba4" font-size="10">${escapeHtml(lbl)}</text>`;
+    }
+
+    return `
+      <svg class="ov-chart-svg" viewBox="0 0 ${width} ${height}" preserveAspectRatio="none" role="img" aria-label="Message activity over time">
+        <line x1="${padL}" y1="${padT}" x2="${width - padR}" y2="${padT}" stroke="rgba(255,255,255,0.06)" />
+        <line x1="${padL}" y1="${padT + plotH / 2}" x2="${width - padR}" y2="${padT + plotH / 2}" stroke="rgba(255,255,255,0.06)" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${width - padR}" y2="${padT + plotH}" stroke="rgba(255,255,255,0.12)" />
+        <text x="${padL - 5}" y="${padT + 4}" text-anchor="end" fill="#6d747e" font-size="10">${maxVal}</text>
+        <text x="${padL - 5}" y="${padT + plotH / 2 + 3}" text-anchor="end" fill="#6d747e" font-size="10">${Math.round(maxVal / 2)}</text>
+        <text x="${padL - 5}" y="${padT + plotH + 3}" text-anchor="end" fill="#6d747e" font-size="10">0</text>
+        ${bars}
+        ${xLabels}
+      </svg>
+    `;
+  }
+
+  function openOverview() {
+    const active = getActiveTranscript();
+    if (!active || !el.overviewModal) return;
+
+    const { meta, stats } = active.data;
+    const srcInfo = getSourceInfo(meta.source);
+    const ov = computeTranscriptOverview(active.data);
+
+    el.overviewSubtitle.innerHTML = `
+      <span>${escapeHtml(meta.title)}</span>
+      <span>·</span>
+      <span class="inline-bot-ref"><img class="bot-inline-icon" src="${srcInfo.icon}" alt="${escapeHtml(srcInfo.label)}" width="14" height="14" /><strong>${escapeHtml(srcInfo.label)}</strong></span>
+    `;
+
+    // Summary KPIs
+    const kpis = [
+      { label: 'Duration', value: ov.sessionDurationMs > 0 ? formatDurationMs(ov.sessionDurationMs) : '—' },
+      { label: 'Messages', value: String(stats.messageCount), sub: `${ov.humanMessages} human · ${ov.botMessages} bot` },
+      { label: 'Participants', value: String(stats.peopleCount), sub: `${ov.topChatters.length} chatted` },
+      { label: 'Pace', value: `${ov.msgsPerMin}/m`, sub: 'avg messages/min' }
+    ];
+    if (ov.hasVoiceDuration) {
+      kpis.push({ label: 'Peak in VC', value: String(ov.peakConcurrent), sub: `${ov.joinEvents} joins · ${ov.leaveEvents} leaves` });
+    } else if (ov.reactionCount > 0) {
+      kpis.push({ label: 'Reactions', value: String(ov.reactionCount), sub: `${ov.topReactions.length} unique emojis` });
+    }
+    if (stats.attachmentCount > 0) {
+      kpis.push({ label: 'Attachments', value: String(stats.attachmentCount) });
+    }
+
+    const kpiHtml = kpis.map((k) => `
+      <div class="ov-kpi">
+        <div class="ov-kpi-label">${escapeHtml(k.label)}</div>
+        <div class="ov-kpi-value">${escapeHtml(k.value)}</div>
+        ${k.sub ? `<div class="ov-kpi-sub">${escapeHtml(k.sub)}</div>` : ''}
+      </div>
+    `).join('');
+
+    // Top Chatters bars
+    const maxChatter = Math.max(1, ...(ov.topChatters.map((p) => p.messageCount)));
+    const topChattersHtml = ov.topChatters.slice(0, 12).map((p) => {
+      const pct = Math.round((p.messageCount / Math.max(1, stats.messageCount)) * 100);
+      const barPct = Math.max(3, Math.round((p.messageCount / maxChatter) * 100));
+      const color = getUserColor(p.id, p.isBot);
+      const avatar = getAvatarDataUri(p.id, p.name, state.pfpStyle);
+      return `
+        <div class="ov-rank-row" data-ov-uid="${escapeHtml(p.id)}" title="Click to filter chat by ${escapeHtml(p.name)}">
+          <img class="ov-rank-avatar" src="${avatar}" alt="" />
+          <div class="ov-rank-main">
+            <div class="ov-rank-top">
+              <span class="ov-rank-name" style="color:${color}">${escapeHtml(p.name)}${p.isBot ? ' <span class="bot-badge">APP</span>' : ''}</span>
+              <span class="ov-rank-val">${p.messageCount} <span class="ov-rank-pct">(${pct}%)</span></span>
+            </div>
+            <div class="ov-bar-track"><div class="ov-bar-fill" style="width:${barPct}%;background:${color}"></div></div>
+          </div>
+        </div>
+      `;
+    }).join('') || '<div class="ov-empty">No messages in this transcript.</div>';
+
+    // VC Connected Duration section (Mr. Nightfall vs Quark)
+    let voiceDurationHtml = '';
+    if (ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0) {
+      const maxDur = Math.max(1, ov.voiceLeaderboard[0].totalMs);
+      const rows = ov.voiceLeaderboard.slice(0, 15).map((r) => {
+        const pct = ov.sessionDurationMs > 0 ? Math.min(100, Math.round((r.totalMs / ov.sessionDurationMs) * 100)) : 0;
+        const barPct = Math.max(3, Math.round((r.totalMs / maxDur) * 100));
+        const color = getUserColor(r.id);
+        const avatar = getAvatarDataUri(r.id, r.name, state.pfpStyle);
+        return `
+          <div class="ov-rank-row" data-ov-uid="${escapeHtml(r.id)}" title="Click to filter chat by ${escapeHtml(r.name)}">
+            <img class="ov-rank-avatar" src="${avatar}" alt="" />
+            <div class="ov-rank-main">
+              <div class="ov-rank-top">
+                <span class="ov-rank-name" style="color:${color}">${escapeHtml(r.name)}</span>
+                <span class="ov-rank-val">${escapeHtml(formatDurationMs(r.totalMs))} <span class="ov-rank-pct">(${pct}% · ${r.joins}j/${r.leaves}l)</span></span>
+              </div>
+              <div class="ov-bar-track"><div class="ov-bar-fill" style="width:${barPct}%;background:${color}"></div></div>
+            </div>
+          </div>
+        `;
+      }).join('');
+
+      voiceDurationHtml = `
+        <section class="ov-section">
+          <div class="ov-section-head">
+            <h3>Time Connected in Voice Chat</h3>
+            <span class="ov-section-note">${ov.voiceLeaderboard.length} members tracked</span>
+          </div>
+          <div class="ov-rank-list">${rows}</div>
+        </section>
+      `;
+    } else {
+      voiceDurationHtml = `
+        <section class="ov-section ov-section-muted">
+          <div class="ov-section-head">
+            <h3>Time Connected in Voice Chat</h3>
+          </div>
+          <div class="ov-empty">
+            Join/leave voice events are not recorded in ${escapeHtml(srcInfo.label)} logs, so connected VC duration is only available for Mr. Nightfall transcripts.
+          </div>
+        </section>
+      `;
+    }
+
+    // Extra breakdown chips + Reactions (for Quark)
+    const breakdownChips = [
+      { label: 'Replies', val: ov.replyCount },
+      { label: 'Edited', val: ov.editedCount },
+      { label: 'Deleted', val: ov.deletedCount },
+      { label: 'Embeds', val: ov.embedCount },
+      { label: 'Stickers', val: ov.stickerCount },
+      { label: 'Attachments', val: stats.attachmentCount },
+      { label: 'Renames', val: ov.renameEvents },
+      { label: 'Reactions', val: ov.reactionCount }
+    ].filter((c) => c.val > 0);
+
+    const breakdownHtml = breakdownChips.length
+      ? `<div class="ov-chip-row">${breakdownChips.map((c) => `<span class="ov-stat-chip"><strong>${c.val}</strong> ${escapeHtml(c.label)}</span>`).join('')}</div>`
+      : '';
+
+    const reactionsHtml = ov.topReactions.length
+      ? `
+        <section class="ov-section">
+          <div class="ov-section-head">
+            <h3>Top Reactions</h3>
+            <span class="ov-section-note">${ov.reactionCount} total</span>
+          </div>
+          <div class="ov-reactions-grid">
+            ${ov.topReactions.map((r) => `
+              <span class="reaction-pill" title="${escapeHtml(r.isCustom ? `:${r.emoji}:` : r.emoji)} (${r.count})">
+                ${r.isCustom && r.url
+                  ? `<img class="reaction-emoji-img" src="${escapeHtml(r.url)}" alt=":${escapeHtml(r.emoji)}:" />`
+                  : `<span class="reaction-emoji">${escapeHtml(r.emoji)}</span>`}
+                <span class="reaction-name">${r.count}</span>
+              </span>
+            `).join('')}
+          </div>
+        </section>
+      `
+      : '';
+
+    el.overviewBody.innerHTML = `
+      <div class="ov-kpi-grid">${kpiHtml}</div>
+      ${breakdownHtml}
+      <section class="ov-section">
+        <div class="ov-section-head">
+          <h3>Message Activity Over Time</h3>
+          <span class="ov-section-note">${ov.bucketMin}m intervals · <span class="ov-dot human"></span>Human <span class="ov-dot bot"></span>Bot</span>
+        </div>
+        <div class="ov-chart-wrap">${buildActivityChartSvg(ov.buckets)}</div>
+      </section>
+      <div class="ov-two-col">
+        <section class="ov-section">
+          <div class="ov-section-head">
+            <h3>Top Chatters</h3>
+            <span class="ov-section-note">Click a user to filter</span>
+          </div>
+          <div class="ov-rank-list">${topChattersHtml}</div>
+        </section>
+        ${voiceDurationHtml}
+      </div>
+      ${reactionsHtml}
+    `;
+
+    el.overviewModal.classList.remove('hidden');
+  }
+
+  function closeOverview() {
+    if (el.overviewModal) {
+      el.overviewModal.classList.add('hidden');
+    }
+  }
+
   // Initialize controls & events
   function init() {
     // Populate timezones
@@ -1082,6 +1534,9 @@
       : 'LOCAL';
 
     el.btnClockFormat.textContent = state.hour12 ? '12h' : '24h';
+    if (el.btnDetailedTime) {
+      el.btnDetailedTime.classList.toggle('active', state.detailedTimestamps);
+    }
     el.pfpStyleSelect.value = state.pfpStyle;
 
     // File pickers
@@ -1130,6 +1585,42 @@
       localStorage.setItem('nfd_hour12', String(state.hour12));
       el.btnClockFormat.textContent = state.hour12 ? '12h' : '24h';
       renderActiveTranscript();
+    });
+
+    if (el.btnDetailedTime) {
+      el.btnDetailedTime.addEventListener('click', () => {
+        state.detailedTimestamps = !state.detailedTimestamps;
+        localStorage.setItem('nfd_detailed_ts', String(state.detailedTimestamps));
+        el.btnDetailedTime.classList.toggle('active', state.detailedTimestamps);
+        renderActiveTranscript();
+      });
+    }
+
+    // VC Overview Modal
+    if (el.btnOverview) {
+      el.btnOverview.addEventListener('click', openOverview);
+    }
+    if (el.btnCloseOverview) {
+      el.btnCloseOverview.addEventListener('click', closeOverview);
+    }
+    if (el.overviewModal) {
+      el.overviewModal.addEventListener('click', (e) => {
+        if (e.target === el.overviewModal) {
+          closeOverview();
+          return;
+        }
+        const rankRow = e.target.closest('[data-ov-uid]');
+        if (rankRow) {
+          const uid = rankRow.getAttribute('data-ov-uid');
+          closeOverview();
+          toggleUserFilter(uid);
+        }
+      });
+    }
+    el.channelWelcome.addEventListener('click', (e) => {
+      if (e.target.closest('[data-open-overview]')) {
+        openOverview();
+      }
     });
 
     // PFP Style
@@ -1284,7 +1775,10 @@
       if (e.target === el.lightbox) closeLightbox();
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') closeLightbox();
+      if (e.key === 'Escape') {
+        closeLightbox();
+        closeOverview();
+      }
     });
   }
 
