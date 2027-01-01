@@ -3,6 +3,7 @@
 A fast, 100% client-side Discord-style voice channel transcript viewer made for moderators of the **Nightfall Division** server.
 
 ## Features
+- **Mr. Nightfall & Quark log support**: Automatically detects and parses both Mr. Nightfall structured VC transcripts and Quark `.txt` logs (including embeds, attachments, stickers, and reactions).
 - **Local-only & private**: `.txt` and `.zip` transcripts never leave your browser and are never saved.
 - **Discord-accurate UI**: Dark theme, grouped messages, `APP` bot badges, colored embeds, click-to-jump replies, expandable edit history, deleted message badges, and compact join/leave/rename notices.
 - **Deterministic Discord ID identity**: Every Discord user ID maps 1-to-1 to the same high-contrast username color and unique procedural SVG avatar across all transcripts.

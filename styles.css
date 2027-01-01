@@ -204,11 +204,28 @@ html, body {
 }
 
 .transcript-item-sub {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   font-size: 11px;
   color: var(--text-faint);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+.transcript-item-sub span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.transcript-source-icon {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.16);
 }
 
 .transcript-item-close {
@@ -327,6 +344,24 @@ html, body {
   border-radius: 4px;
   letter-spacing: 0.03em;
   flex-shrink: 0;
+}
+
+.source-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.source-badge.source-nightfall {
+  color: #c9cdfb;
+}
+
+.source-badge.source-quark {
+  color: #a9e4ff;
 }
 
 .header-divider {
@@ -582,6 +617,65 @@ html, body {
 
 .empty-actions {
   margin-bottom: 0;
+}
+
+/* Supported Log Sources (Mr. Nightfall & Quark) */
+.supported-sources {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 0 auto 20px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.supported-label,
+.supported-and {
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.source-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-strong);
+}
+
+.source-pill.source-nightfall {
+  color: var(--text-strong);
+}
+
+.source-pill.source-quark {
+  color: var(--text-strong);
+}
+
+.bot-inline-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  object-fit: cover;
+  display: inline-block;
+  vertical-align: middle;
+  flex-shrink: 0;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.inline-bot-ref {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  vertical-align: -2px;
+  color: var(--text-strong);
+}
+
+.inline-bot-ref .bot-inline-icon {
+  width: 15px;
+  height: 15px;
 }
 
 /* Bottom Grid: Instructions + Deterministic ID Demo */
@@ -1382,6 +1476,73 @@ html, body {
   max-height: 320px;
   border-radius: 8px;
   background: #000;
+}
+
+.embed-card.embed-placeholder {
+  opacity: 0.78;
+  padding: 8px 12px;
+  background: rgba(43, 45, 49, 0.65);
+}
+
+.embed-card.embed-placeholder .embed-title {
+  font-size: 12.5px;
+  margin-bottom: 2px;
+  color: var(--text-muted);
+}
+
+.embed-card.embed-placeholder .embed-body {
+  font-size: 12px;
+  color: var(--text-faint);
+  font-style: italic;
+}
+
+/* Message Reactions (Quark logs) */
+.msg-reactions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 6px;
+}
+
+.reaction-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  min-height: 24px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--text-normal);
+  cursor: default;
+  user-select: none;
+}
+
+.reaction-pill:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.reaction-emoji {
+  line-height: 1;
+}
+
+.reaction-emoji-img {
+  width: 16px;
+  height: 16px;
+  object-fit: contain;
+  display: block;
+}
+
+.reaction-name {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.mention-pill.role-mention {
+  background: rgba(240, 178, 50, 0.16);
+  color: #f6d27a;
 }
 
 /* Stickers */

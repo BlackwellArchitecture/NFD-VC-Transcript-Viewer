@@ -1,5 +1,5 @@
 // NFD VC Transcript Parser
-// Parses structured Discord VC transcript .txt files logged by Mr. Nightfall.
+// Parses structured Discord VC transcript .txt files logged by Mr. Nightfall or Quark.
 
 (function (global) {
   'use strict';
@@ -15,6 +15,50 @@
   const FILE_RE = /^\[File\]\s+(.+?),\s+([^:]+):\s+(.+)$/;
   const STICKER_RE = /^\[Sticker\]\s+(.+)$/;
   const OWNER_RE = /^(.+?)\s+\((\d{15,22})\)$/;
+
+  // Quark log patterns
+  const QUARK_BLOCK_SEP_RE = /^={5,}\s*$/m;
+  const QUARK_SECTION_SEP_RE = /^-{5,}\s*$/m;
+  const QUARK_HEADER_RE = /^(.+?)\s+\((\d{15,22})\)\s+in\s+#(.+?)\s+\((\d{15,22})\)\s+@\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+UTC:\s*$/;
+  const QUARK_DELETED_LINE_RE = /^Message Deleted:\s*(\d{15,22})\s*$/;
+  const QUARK_EMOJI_CUSTOM_RE = /^Emoji:\s*(.+?)\s+\((https?:\/\/[^\s)]+)\)\s*$/;
+  const QUARK_EMOJI_UNICODE_RE = /^Emoji:\s*(.+?)\s*$/;
+  const QUARK_REACTOR_RE = /^(\d{15,22})\s+\(initial reactor\)\s*$/i;
+  const LEGACY_BOT_TAG_RE = /#\d{4}$/;
+
+  function detectLogFormat(rawText) {
+    const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const lines = normalized.split('\n');
+    const scanLimit = Math.min(lines.length, 150);
+
+    let sawQuarkSep = false;
+    let sawQuarkHeader = false;
+    let sawNightfallTimestamp = false;
+    let sawNightfallHeader = 0;
+
+    for (let i = 0; i < scanLimit; i++) {
+      const line = lines[i];
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+
+      if (/^={5,}$/.test(trimmed)) {
+        sawQuarkSep = true;
+      } else if (QUARK_HEADER_RE.test(trimmed)) {
+        sawQuarkHeader = true;
+        break;
+      } else if (TIMESTAMP_LINE_RE.test(line)) {
+        sawNightfallTimestamp = true;
+        break;
+      } else if (/^(Type|Owner|Start|End|People|Messages|Attachments|Channel ID):/i.test(trimmed)) {
+        sawNightfallHeader++;
+      }
+    }
+
+    if (sawQuarkHeader) return 'quark';
+    if (sawNightfallTimestamp || sawNightfallHeader >= 2) return 'nightfall';
+    if (sawQuarkSep && QUARK_HEADER_RE.test(normalized)) return 'quark';
+    return 'nightfall';
+  }
 
   function parseUtcString(str) {
     if (!str) return null;
@@ -268,11 +312,12 @@
     };
   }
 
-  function parseTranscript(rawText, fileName) {
-    const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  function parseNightfallTranscript(normalized, fileName) {
     const lines = normalized.split('\n');
 
     const meta = {
+      source: 'nightfall',
+      sourceLabel: 'Mr. Nightfall',
       fileName: fileName || 'transcript.txt',
       title: fileName ? fileName.replace(/\.txt$/i, '') : 'VC Transcript',
       type: '',
@@ -551,7 +596,278 @@
     };
   }
 
+  function parseQuarkReactionsSection(sectionText) {
+    const reactions = [];
+    const lines = sectionText.split('\n');
+    let current = null;
+
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+
+      const customMatch = trimmed.match(QUARK_EMOJI_CUSTOM_RE);
+      if (customMatch) {
+        current = {
+          emoji: customMatch[1].trim(),
+          url: customMatch[2].trim(),
+          isCustom: true,
+          initialReactorId: ''
+        };
+        reactions.push(current);
+        continue;
+      }
+
+      const unicodeMatch = trimmed.match(QUARK_EMOJI_UNICODE_RE);
+      if (unicodeMatch) {
+        current = {
+          emoji: unicodeMatch[1].trim(),
+          url: '',
+          isCustom: false,
+          initialReactorId: ''
+        };
+        reactions.push(current);
+        continue;
+      }
+
+      const reactorMatch = trimmed.match(QUARK_REACTOR_RE);
+      if (reactorMatch && current) {
+        current.initialReactorId = reactorMatch[1];
+      }
+    }
+
+    return reactions;
+  }
+
+  function stripQuarkDeletedMarker(lines) {
+    let messageId = '';
+    const out = lines.slice();
+    while (out.length && out[out.length - 1].trim() === '') {
+      out.pop();
+    }
+    if (out.length) {
+      const dm = out[out.length - 1].trim().match(QUARK_DELETED_LINE_RE);
+      if (dm) {
+        messageId = dm[1];
+        out.pop();
+        while (out.length && out[out.length - 1].trim() === '') {
+          out.pop();
+        }
+      }
+    }
+    while (out.length && out[0].trim() === '') {
+      out.shift();
+    }
+    return { lines: out, messageId };
+  }
+
+  function parseQuarkTranscript(normalized, fileName) {
+    const meta = {
+      source: 'quark',
+      sourceLabel: 'Quark',
+      fileName: fileName || 'quark_log.txt',
+      title: fileName ? fileName.replace(/\.txt$/i, '') : 'Quark VC Log',
+      type: '',
+      ownerName: '',
+      ownerId: '',
+      startUtc: '',
+      startDate: null,
+      endUtc: '',
+      endDate: null,
+      declaredMessages: null,
+      declaredAttachments: null,
+      channelId: ''
+    };
+
+    const peopleMap = new Map();
+
+    function ensurePerson(id, name, opts) {
+      if (!id) return null;
+      let p = peopleMap.get(id);
+      if (!p) {
+        p = {
+          id,
+          name: name || id,
+          isBot: false,
+          isOwner: false,
+          messageCount: 0,
+          joinedCount: 0
+        };
+        peopleMap.set(id, p);
+      } else if (name && p.name === id) {
+        p.name = name;
+      }
+      if (opts) {
+        if (opts.isBot) p.isBot = true;
+        if (opts.isOwner) p.isOwner = true;
+      }
+      return p;
+    }
+
+    const rawBlocks = normalized.split(QUARK_BLOCK_SEP_RE);
+    const entries = [];
+
+    for (const rawBlock of rawBlocks) {
+      if (!rawBlock.trim()) continue;
+
+      const blockLines = rawBlock.split('\n');
+      let headerIdx = -1;
+      let headerMatch = null;
+      for (let i = 0; i < blockLines.length; i++) {
+        const trimmed = blockLines[i].trim();
+        if (!trimmed) continue;
+        headerMatch = trimmed.match(QUARK_HEADER_RE);
+        headerIdx = i;
+        break;
+      }
+
+      if (!headerMatch) continue;
+
+      const rawAuthorName = headerMatch[1].trim();
+      const authorId = headerMatch[2];
+      const channelName = headerMatch[3].trim();
+      const channelId = headerMatch[4];
+      const timestampUtc = headerMatch[5];
+      const timestamp = parseUtcString(timestampUtc);
+
+      const isBot = LEGACY_BOT_TAG_RE.test(rawAuthorName);
+      const authorName = isBot ? rawAuthorName.replace(LEGACY_BOT_TAG_RE, '').trim() : rawAuthorName;
+
+      if (!meta.channelId && channelId) {
+        meta.channelId = channelId;
+      }
+      if (channelName && meta.title === (fileName ? fileName.replace(/\.txt$/i, '') : 'Quark VC Log')) {
+        meta.title = channelName;
+      }
+      if (!meta.startUtc && timestampUtc) {
+        meta.startUtc = `${timestampUtc} UTC`;
+        meta.startDate = timestamp;
+      }
+      if (timestampUtc) {
+        meta.endUtc = `${timestampUtc} UTC`;
+        meta.endDate = timestamp;
+      }
+
+      const bodyText = blockLines.slice(headerIdx + 1).join('\n');
+      const sections = bodyText.split(QUARK_SECTION_SEP_RE);
+
+      const embeds = [];
+      const files = [];
+      const stickers = [];
+      const reactions = [];
+      let messageId = '';
+
+      // Section 0: main message content
+      const primary = stripQuarkDeletedMarker((sections[0] || '').split('\n'));
+      if (primary.messageId) messageId = primary.messageId;
+      let content = primary.lines.join('\n');
+
+      if (content === '[embed]') {
+        embeds.push({
+          title: 'Embed',
+          body: 'Embed details are not captured in Quark logs.',
+          footer: '',
+          color: '#5865f2',
+          isPlaceholder: true
+        });
+        content = '';
+      } else if (content === '[sticker]') {
+        stickers.push({ name: 'Sticker (details not captured in Quark logs)' });
+        content = '';
+      } else if (content === '[file]') {
+        content = '';
+      }
+
+      // Subsequent sections: attachment filenames or Emoji reactions
+      for (let s = 1; s < sections.length; s++) {
+        const secText = sections[s];
+        if (!secText.trim()) continue;
+
+        if (/^\s*Emoji:/m.test(secText)) {
+          const parsedReactions = parseQuarkReactionsSection(secText);
+          for (const r of parsedReactions) {
+            reactions.push(r);
+          }
+        } else {
+          const cleaned = stripQuarkDeletedMarker(secText.split('\n'));
+          if (cleaned.messageId && !messageId) {
+            messageId = cleaned.messageId;
+          }
+          for (const fl of cleaned.lines) {
+            const name = fl.trim();
+            if (!name) continue;
+            files.push({
+              name,
+              size: '',
+              path: name
+            });
+          }
+        }
+      }
+
+      const person = ensurePerson(authorId, authorName, { isBot });
+      if (person) {
+        person.messageCount++;
+        if (isBot) person.isBot = true;
+      }
+
+      entries.push({
+        index: entries.length,
+        kind: 'message',
+        timestampUtc,
+        timestamp,
+        authorName,
+        authorId,
+        isBot,
+        isEdited: false,
+        deletedAtUtc: null,
+        deletedAt: null,
+        messageId,
+        content,
+        embeds,
+        files,
+        stickers,
+        reactions,
+        editHistory: [],
+        reply: null,
+        isForwarded: false
+      });
+    }
+
+    const people = Array.from(peopleMap.values()).sort((a, b) => {
+      if (a.isOwner !== b.isOwner) return a.isOwner ? -1 : 1;
+      if (a.isBot !== b.isBot) return a.isBot ? -1 : 1;
+      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
+      return a.name.localeCompare(b.name);
+    });
+
+    const stats = {
+      totalEntries: entries.length,
+      messageCount: entries.length,
+      systemCount: 0,
+      attachmentCount: entries.reduce((acc, e) => acc + (e.files ? e.files.length : 0), 0),
+      peopleCount: people.length
+    };
+
+    return {
+      meta,
+      entries,
+      people,
+      peopleById: peopleMap,
+      stats
+    };
+  }
+
+  function parseTranscript(rawText, fileName) {
+    const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const format = detectLogFormat(normalized);
+    if (format === 'quark') {
+      return parseQuarkTranscript(normalized, fileName);
+    }
+    return parseNightfallTranscript(normalized, fileName);
+  }
+
   global.TranscriptParser = {
+    detectLogFormat,
     parseTranscript,
     parseUtcString
   };

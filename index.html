@@ -4,16 +4,16 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>NFD VC Transcript Viewer</title>
-  <meta name="description" content="Turns that transcript file from Mr Nightfall into a readable chat interface. Yes, I tested mobile support it works too" />
+  <meta name="description" content="Turns VC transcript files from Mr. Nightfall and Quark into a readable Discord chat interface. Yes, I tested mobile support it works too" />
   <meta name="theme-color" content="#5865f2" />
   <meta property="og:type" content="website" />
   <meta property="og:url" content="https://blackwellarchitecture.github.io/NFD-VC-Transcript-Viewer/" />
   <meta property="og:title" content="NFD VC Transcript Viewer" />
-  <meta property="og:description" content="Turns that transcript file from Mr Nightfall into a readable chat interface. Yes, I tested mobile support it works too" />
+  <meta property="og:description" content="Turns VC transcript files from Mr. Nightfall and Quark into a readable Discord chat interface. Yes, I tested mobile support it works too" />
   <meta property="og:image" content="https://blackwellarchitecture.github.io/NFD-VC-Transcript-Viewer/assets/og-banner.png" />
   <meta name="twitter:card" content="summary_large_image" />
   <meta name="twitter:title" content="NFD VC Transcript Viewer" />
-  <meta name="twitter:description" content="Turns that transcript file from Mr Nightfall into a readable chat interface. Yes, I tested mobile support it works too" />
+  <meta name="twitter:description" content="Turns VC transcript files from Mr. Nightfall and Quark into a readable Discord chat interface. Yes, I tested mobile support it works too" />
   <meta name="twitter:image" content="https://blackwellarchitecture.github.io/NFD-VC-Transcript-Viewer/assets/og-banner.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -80,6 +80,7 @@
             </svg>
           </span>
           <h1 id="channelTitle" class="channel-title">Select a Transcript</h1>
+          <span id="channelSourceBadge" class="source-badge hidden"></span>
           <span id="channelTypeBadge" class="type-badge hidden"></span>
           <div id="channelMetaDivider" class="header-divider hidden"></div>
           <span id="channelMetaText" class="channel-meta-text"></span>
@@ -159,6 +160,18 @@
                 <p>
                   Drag &amp; drop one or more <code>.txt</code> transcript files — or a <code>.zip</code> bundle containing a transcript and its <code>attachments/</code> folder.
                 </p>
+                <div class="supported-sources" aria-label="Supported log formats">
+                  <span class="supported-label">Supports</span>
+                  <span class="source-pill source-nightfall">
+                    <img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="16" height="16" />
+                    <span>Mr. Nightfall Logs</span>
+                  </span>
+                  <span class="supported-and">&amp;</span>
+                  <span class="source-pill source-quark">
+                    <img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="16" height="16" />
+                    <span>Quark Logs</span>
+                  </span>
+                </div>
                 <div class="empty-actions">
                   <button id="btnHeroOpen" class="btn-primary">Choose Transcript File(s)</button>
                 </div>
@@ -171,15 +184,27 @@
                   <ol class="steps-list">
                     <li>
                       <span class="step-num">1</span>
-                      <span>Go to the <span class="channel-mention">#vc-transcripts</span> channel.</span>
+                      <span>Go to the <span class="channel-mention">#vc-transcripts</span> (or log) channel.</span>
                     </li>
                     <li>
                       <span class="step-num">2</span>
-                      <span>On the transcript text file that <strong>Mr. Nightfall</strong> sent, click the three dots <code>...</code> and download it.</span>
+                      <span>
+                        On the transcript <code>.txt</code> file sent by
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>
+                        or
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>,
+                        click the three dots <code>...</code> and download it.
+                      </span>
                     </li>
                     <li>
                       <span class="step-num">3</span>
-                      <span>Upon downloading it correctly, it will tell you <code>transcript</code> when selecting where to download.</span>
+                      <span>
+                        Both
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>
+                        (<code>transcript</code>) and
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>
+                        log formats are detected automatically when you drop them in.
+                      </span>
                     </li>
                   </ol>
                 </div>
@@ -261,7 +286,7 @@
   <div id="dragOverlay" class="drag-overlay hidden">
     <div class="drag-overlay-box">
       <div class="drag-overlay-title">Drop Transcript Here</div>
-      <div class="drag-overlay-sub">Supports <code>.txt</code> transcripts and <code>.zip</code> bundles</div>
+      <div class="drag-overlay-sub">Supports Mr. Nightfall &amp; Quark <code>.txt</code> logs and <code>.zip</code> bundles</div>
     </div>
   </div>
 

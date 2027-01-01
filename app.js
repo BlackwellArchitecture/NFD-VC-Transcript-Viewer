@@ -5,6 +5,23 @@
   const { parseTranscript } = window.TranscriptParser;
   const { getUserColor, getAvatarDataUri } = window.DiscordAvatar;
 
+  const SOURCE_INFO = {
+    nightfall: {
+      label: 'Mr. Nightfall',
+      icon: 'assets/mr-nightfall.webp',
+      cls: 'source-nightfall'
+    },
+    quark: {
+      label: 'Quark',
+      icon: 'assets/quark.webp',
+      cls: 'source-quark'
+    }
+  };
+
+  function getSourceInfo(source) {
+    return SOURCE_INFO[source] || SOURCE_INFO.nightfall;
+  }
+
   const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
   const TIMEZONE_OPTIONS = [
@@ -49,6 +66,7 @@
     btnHeroOpen: document.getElementById('btnHeroOpen'),
     btnToggleLeft: document.getElementById('btnToggleLeft'),
     channelTitle: document.getElementById('channelTitle'),
+    channelSourceBadge: document.getElementById('channelSourceBadge'),
     channelTypeBadge: document.getElementById('channelTypeBadge'),
     channelMetaDivider: document.getElementById('channelMetaDivider'),
     channelMetaText: document.getElementById('channelMetaText'),
@@ -255,8 +273,11 @@
         });
       }
 
-      // 3. Raw Discord ID mentions <@1234567890> or <@!1234567890>
+      // 3. Raw Discord ID mentions <@1234567890>, <@!1234567890>, or role <@&1234567890>
       if (work.indexOf('<@') !== -1) {
+        work = work.replace(/<@&(\d{15,22})>/g, (_, rid) => {
+          return pushToken(`<span class="mention-pill role-mention" title="Role ID: ${escapeHtml(rid)}">@role-${escapeHtml(rid.slice(-4))}</span>`);
+        });
         work = work.replace(/<@!?(\d{15,22})>/g, (_, uid) => {
           const person = peopleById && peopleById.get(uid);
           const label = person ? `@${person.name}` : `@${uid}`;
@@ -447,6 +468,7 @@
       div.className = 'transcript-item' + (item.id === state.activeId ? ' active' : '');
       const msgCount = item.data.stats.messageCount;
       const typeStr = item.data.meta.type ? `${item.data.meta.type} · ` : '';
+      const srcInfo = getSourceInfo(item.data.meta.source);
 
       div.innerHTML = `
         <span class="vc-icon">
@@ -456,7 +478,10 @@
         </span>
         <div class="transcript-item-info">
           <div class="transcript-item-title">${escapeHtml(item.data.meta.title)}</div>
-          <div class="transcript-item-sub">${escapeHtml(typeStr)}${msgCount} msgs · ${escapeHtml(item.fileName)}</div>
+          <div class="transcript-item-sub">
+            <img class="transcript-source-icon" src="${srcInfo.icon}" alt="${escapeHtml(srcInfo.label)}" title="Logged by ${escapeHtml(srcInfo.label)}" width="13" height="13" />
+            <span>${escapeHtml(srcInfo.label)} · ${escapeHtml(typeStr)}${msgCount} msgs</span>
+          </div>
         </div>
         <button class="transcript-item-close" title="Close transcript">&times;</button>
       `;
@@ -481,6 +506,10 @@
       el.emptyState.classList.remove('hidden');
       el.transcriptContent.classList.add('hidden');
       el.channelTitle.textContent = 'Select a Transcript';
+      if (el.channelSourceBadge) {
+        el.channelSourceBadge.classList.add('hidden');
+        el.channelSourceBadge.innerHTML = '';
+      }
       el.channelTypeBadge.classList.add('hidden');
       el.channelMetaDivider.classList.add('hidden');
       el.channelMetaText.textContent = '';
@@ -490,12 +519,21 @@
     }
 
     const { meta, entries, people, peopleById, stats } = active.data;
+    const srcInfo = getSourceInfo(meta.source);
 
     el.emptyState.classList.add('hidden');
     el.transcriptContent.classList.remove('hidden');
 
     // Header
     el.channelTitle.textContent = meta.title;
+    if (el.channelSourceBadge) {
+      el.channelSourceBadge.className = `source-badge ${srcInfo.cls}`;
+      el.channelSourceBadge.title = `Detected ${srcInfo.label} log format`;
+      el.channelSourceBadge.innerHTML = `
+        <img class="bot-inline-icon" src="${srcInfo.icon}" alt="${escapeHtml(srcInfo.label)}" width="14" height="14" />
+        <span>${escapeHtml(srcInfo.label)}</span>
+      `;
+    }
     if (meta.type) {
       el.channelTypeBadge.textContent = meta.type;
       el.channelTypeBadge.classList.remove('hidden');
@@ -530,6 +568,7 @@
     const endStr = meta.endDate ? formatTimeFull(meta.endDate) : (meta.endUtc || 'Unknown');
     const durStr = formatDuration(meta.startDate, meta.endDate);
     const ownerColor = meta.ownerId ? getUserColor(meta.ownerId) : 'var(--text-strong)';
+    const srcInfo = getSourceInfo(meta.source);
 
     el.channelWelcome.innerHTML = `
       <div class="welcome-top">
@@ -541,7 +580,8 @@
         <div>
           <h2 class="welcome-title">${escapeHtml(meta.title)}</h2>
           <p class="welcome-sub">
-            Voice Channel Transcript${meta.ownerName ? ` · Hosted by <strong style="color:${ownerColor}">${escapeHtml(meta.ownerName)}</strong>` : ''}
+            Voice Channel Transcript · Logged by
+            <span class="inline-bot-ref"><img class="bot-inline-icon" src="${srcInfo.icon}" alt="${escapeHtml(srcInfo.label)}" width="15" height="15" /><strong>${escapeHtml(srcInfo.label)}</strong></span>${meta.ownerName ? ` · Hosted by <strong style="color:${ownerColor}">${escapeHtml(meta.ownerName)}</strong>` : ''}
           </p>
         </div>
       </div>
@@ -866,8 +906,9 @@
     if (entry.embeds && entry.embeds.length > 0) {
       for (const emb of entry.embeds) {
         const bodyHtml = formatDiscordText(emb.body, peopleById, searchRegex, mentionRegex);
+        const placeholderCls = emb.isPlaceholder ? ' embed-placeholder' : '';
         html += `
-          <div class="embed-card" style="border-left-color:${escapeHtml(emb.color)}">
+          <div class="embed-card${placeholderCls}" style="border-left-color:${escapeHtml(emb.color)}">
             ${emb.title ? `<div class="embed-title">${escapeHtml(emb.title)}</div>` : ''}
             ${emb.body ? `<div class="embed-body">${bodyHtml}</div>` : ''}
             ${emb.footer ? `<div class="embed-footer">${escapeHtml(emb.footer)}</div>` : ''}
@@ -899,12 +940,13 @@
         const isAudio = /\.(mp3|wav|ogg|m4a|flac)$/.test(lowerName);
 
         if (url && isImg) {
-          html += `<img class="attachment-media-img" src="${url}" alt="${escapeHtml(f.name)}" data-lightbox-caption="${escapeHtml(f.name)} (${escapeHtml(f.size)})" />`;
+          html += `<img class="attachment-media-img" src="${url}" alt="${escapeHtml(f.name)}" data-lightbox-caption="${escapeHtml(f.name)}${f.size ? ` (${escapeHtml(f.size)})` : ''}" />`;
         } else if (url && isVid) {
           html += `<video class="attachment-media-video" controls src="${url}"></video>`;
         } else if (url && isAudio) {
           html += `<audio controls src="${url}"></audio>`;
         } else {
+          const metaLine = f.size ? `${f.size} · ${f.path}` : 'Attachment (not bundled)';
           html += `
             <div class="attachment-card">
               <span class="attachment-icon">
@@ -915,9 +957,37 @@
               </span>
               <div class="attachment-info">
                 <div class="attachment-name">${url ? `<a href="${url}" download="${escapeHtml(f.name)}">${escapeHtml(f.name)}</a>` : escapeHtml(f.name)}</div>
-                <div class="attachment-meta">${escapeHtml(f.size)} · ${escapeHtml(f.path)}</div>
+                <div class="attachment-meta">${escapeHtml(metaLine)}</div>
               </div>
             </div>
+          `;
+        }
+      }
+      html += '</div>';
+    }
+
+    // Reactions (e.g. from Quark logs)
+    if (entry.reactions && entry.reactions.length > 0) {
+      html += '<div class="msg-reactions">';
+      for (const r of entry.reactions) {
+        let tip = r.isCustom ? `:${r.emoji}:` : r.emoji;
+        if (r.initialReactorId) {
+          const reactor = peopleById && peopleById.get(r.initialReactorId);
+          const reactorLabel = reactor ? `${reactor.name} (${r.initialReactorId})` : r.initialReactorId;
+          tip += ` · Initial reactor: ${reactorLabel}`;
+        }
+        if (r.isCustom && r.url) {
+          html += `
+            <span class="reaction-pill" title="${escapeHtml(tip)}">
+              <img class="reaction-emoji-img" src="${escapeHtml(r.url)}" alt=":${escapeHtml(r.emoji)}:" loading="lazy" />
+              <span class="reaction-name">${escapeHtml(r.emoji)}</span>
+            </span>
+          `;
+        } else {
+          html += `
+            <span class="reaction-pill" title="${escapeHtml(tip)}">
+              <span class="reaction-emoji">${escapeHtml(r.emoji)}</span>
+            </span>
           `;
         }
       }
