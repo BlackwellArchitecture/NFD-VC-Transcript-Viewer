@@ -1155,7 +1155,15 @@
       let r = voiceStats.get(uid);
       if (!r) {
         const p = peopleById.get(uid);
-        r = { id: uid, name: (p && p.name) || name || uid, totalMs: 0, joins: 0, leaves: 0 };
+        r = {
+          id: uid,
+          name: (p && p.name) || name || uid,
+          totalMs: 0,
+          joins: 0,
+          leaves: 0,
+          firstJoinMs: null,
+          intervals: []
+        };
         voiceStats.set(uid, r);
       }
       return r;
@@ -1168,6 +1176,9 @@
           joinEvents++;
           const rec = getVoiceRec(e.userId, e.userName);
           rec.joins++;
+          if (rec.firstJoinMs === null || t < rec.firstJoinMs) {
+            rec.firstJoinMs = t;
+          }
           if (!activeSince.has(e.userId)) {
             activeSince.set(e.userId, t);
           }
@@ -1178,8 +1189,13 @@
           leaveEvents++;
           const rec = getVoiceRec(e.userId, e.userName);
           rec.leaves++;
-          const start = activeSince.has(e.userId) ? activeSince.get(e.userId) : sessionStartMs;
+          const inferredStart = !activeSince.has(e.userId);
+          const start = inferredStart ? sessionStartMs : activeSince.get(e.userId);
+          if (rec.firstJoinMs === null || start < rec.firstJoinMs) {
+            rec.firstJoinMs = start;
+          }
           rec.totalMs += Math.max(0, t - start);
+          rec.intervals.push({ start, end: t, inferredStart, inferredEnd: false });
           activeSince.delete(e.userId);
           concurrencyPoints.push({ t, count: activeSince.size });
         } else if (e.eventType === 'rename') {
@@ -1212,6 +1228,7 @@
     for (const [uid, start] of activeSince.entries()) {
       const rec = getVoiceRec(uid, '');
       rec.totalMs += Math.max(0, sessionEndMs - start);
+      rec.intervals.push({ start, end: sessionEndMs, inferredStart: false, inferredEnd: true });
     }
 
     const hasVoiceDuration = joinEvents > 0 || leaveEvents > 0;
@@ -1353,7 +1370,10 @@
 
     const { meta, stats } = active.data;
     const srcInfo = getSourceInfo(meta.source);
-    const ov = computeTranscriptOverview(active.data);
+    if (!active.overviewCache) {
+      active.overviewCache = computeTranscriptOverview(active.data);
+    }
+    const ov = active.overviewCache;
 
     el.overviewSubtitle.innerHTML = `
       <span>${escapeHtml(meta.title)}</span>
@@ -1386,8 +1406,10 @@
     `).join('');
 
     // Top Chatters bars
+    const TOP_CHATTERS_LIMIT = 15;
     const maxChatter = Math.max(1, ...(ov.topChatters.map((p) => p.messageCount)));
-    const topChattersHtml = ov.topChatters.slice(0, 12).map((p) => {
+    const remainingChatters = Math.max(0, ov.topChatters.length - TOP_CHATTERS_LIMIT);
+    const topChattersHtml = (ov.topChatters.slice(0, TOP_CHATTERS_LIMIT).map((p) => {
       const pct = Math.round((p.messageCount / Math.max(1, stats.messageCount)) * 100);
       const barPct = Math.max(3, Math.round((p.messageCount / maxChatter) * 100));
       const color = getUserColor(p.id, p.isBot);
@@ -1404,13 +1426,15 @@
           </div>
         </div>
       `;
-    }).join('') || '<div class="ov-empty">No messages in this transcript.</div>';
+    }).join('') + (remainingChatters > 0 ? `<div class="ov-rank-more">and ${remainingChatters} ${remainingChatters === 1 ? 'other' : 'others'}</div>` : '')) || '<div class="ov-empty">No messages in this transcript.</div>';
 
     // VC Connected Duration section (Mr. Nightfall vs Quark)
     let voiceDurationHtml = '';
     if (ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0) {
+      const VOICE_LIMIT = 15;
       const maxDur = Math.max(1, ov.voiceLeaderboard[0].totalMs);
-      const rows = ov.voiceLeaderboard.slice(0, 15).map((r) => {
+      const remainingVoice = Math.max(0, ov.voiceLeaderboard.length - VOICE_LIMIT);
+      const rows = ov.voiceLeaderboard.slice(0, VOICE_LIMIT).map((r) => {
         const pct = ov.sessionDurationMs > 0 ? Math.min(100, Math.round((r.totalMs / ov.sessionDurationMs) * 100)) : 0;
         const barPct = Math.max(3, Math.round((r.totalMs / maxDur) * 100));
         const color = getUserColor(r.id);
@@ -1427,7 +1451,7 @@
             </div>
           </div>
         `;
-      }).join('');
+      }).join('') + (remainingVoice > 0 ? `<div class="ov-rank-more">and ${remainingVoice} ${remainingVoice === 1 ? 'other' : 'others'}</div>` : '');
 
       voiceDurationHtml = `
         <section class="ov-section">
@@ -1488,9 +1512,40 @@
       `
       : '';
 
+    const overlapSectionHtml = ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0
+      ? `
+        <section class="ov-section" id="ovOverlapSection">
+          <div class="ov-section-head ov-overlap-head">
+            <div>
+              <h3>Member Overlap Graph</h3>
+              <span class="ov-section-note">○ Joined ── ○ Left · Hover to inspect overlaps · Click a row to filter</span>
+            </div>
+            <div class="ov-overlap-controls">
+              <button type="button" class="ov-sort-btn active" data-overlap-sort="firstJoin">First Joined</button>
+              <button type="button" class="ov-sort-btn" data-overlap-sort="duration">Longest Time</button>
+              <button type="button" class="ov-sort-btn ov-fullscreen-btn" id="btnOverlapFullscreen" title="Expand Member Overlap Graph to full screen">
+                <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                  <polyline points="15 3 21 3 21 9"></polyline>
+                  <polyline points="9 21 3 21 3 15"></polyline>
+                  <line x1="21" y1="3" x2="14" y2="10"></line>
+                  <line x1="3" y1="21" x2="10" y2="14"></line>
+                </svg>
+                <span>Fullscreen</span>
+              </button>
+            </div>
+          </div>
+          <div class="ov-overlap-scroll" id="ovOverlapScroll">
+            <canvas id="ovOverlapCanvas" class="ov-overlap-canvas"></canvas>
+          </div>
+          <div id="ovOverlapTooltip" class="ov-overlap-tooltip hidden"></div>
+        </section>
+      `
+      : '';
+
     el.overviewBody.innerHTML = `
       <div class="ov-kpi-grid">${kpiHtml}</div>
       ${breakdownHtml}
+      ${overlapSectionHtml}
       <section class="ov-section">
         <div class="ov-section-head">
           <h3>Message Activity Over Time</h3>
@@ -1512,9 +1567,380 @@
     `;
 
     el.overviewModal.classList.remove('hidden');
+
+    if (ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0) {
+      initMemberOverlapGraph(ov);
+    }
+  }
+
+  let overlapCleanup = null;
+
+  function initMemberOverlapGraph(ov) {
+    if (overlapCleanup) {
+      overlapCleanup();
+      overlapCleanup = null;
+    }
+
+    const sectionEl = document.getElementById('ovOverlapSection');
+    const scrollEl = document.getElementById('ovOverlapScroll');
+    const canvas = document.getElementById('ovOverlapCanvas');
+    const tooltip = document.getElementById('ovOverlapTooltip');
+    const btnFullscreen = document.getElementById('btnOverlapFullscreen');
+    if (!sectionEl || !scrollEl || !canvas || !tooltip) return;
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let sortMode = 'firstJoin';
+    let isFullscreen = false;
+    let rows = [];
+    const buildRows = () => {
+      rows = ov.voiceLeaderboard
+        .filter((r) => r.intervals && r.intervals.length > 0)
+        .map((r) => ({
+          id: r.id,
+          name: r.name,
+          shortLabel: r.name,
+          color: getUserColor(r.id),
+          totalMs: r.totalMs,
+          firstJoinMs: r.firstJoinMs !== null ? r.firstJoinMs : ov.sessionStartMs,
+          intervals: r.intervals
+        }));
+      if (sortMode === 'firstJoin') {
+        rows.sort((a, b) => a.firstJoinMs - b.firstJoinMs || b.totalMs - a.totalMs);
+      } else {
+        rows.sort((a, b) => b.totalMs - a.totalMs || a.firstJoinMs - b.firstJoinMs);
+      }
+    };
+    buildRows();
+
+    const HEADER_H = 26;
+    const ROW_H = 24;
+    const PAD_R = 16;
+    const PAD_B = 10;
+    const spanMs = Math.max(1000, ov.sessionDurationMs);
+
+    let cssW = 680;
+    let cssH = HEADER_H + rows.length * ROW_H + PAD_B;
+    let labelW = 134;
+    let hoverX = null;
+    let hoverRow = -1;
+    let rafId = 0;
+
+    function timeToX(ms) {
+      const plotW = Math.max(40, cssW - labelW - PAD_R);
+      return labelW + ((ms - ov.sessionStartMs) / spanMs) * plotW;
+    }
+
+    function xToTime(x) {
+      const plotW = Math.max(40, cssW - labelW - PAD_R);
+      const ratio = Math.min(1, Math.max(0, (x - labelW) / plotW));
+      return ov.sessionStartMs + ratio * spanMs;
+    }
+
+    function truncateLabel(text, maxPx) {
+      if (ctx.measureText(text).width <= maxPx) return text;
+      let s = text;
+      while (s.length > 1 && ctx.measureText(s + '…').width > maxPx) {
+        s = s.slice(0, -1);
+      }
+      return s + '…';
+    }
+
+    function recomputeLabels() {
+      ctx.font = '600 11.5px Inter, system-ui, sans-serif';
+      const maxPx = labelW - 14;
+      for (let i = 0; i < rows.length; i++) {
+        rows[i].shortLabel = truncateLabel(rows[i].name, maxPx);
+      }
+    }
+
+    function resize() {
+      const rect = scrollEl.getBoundingClientRect();
+      cssW = Math.max(360, Math.floor(rect.width - 2));
+      labelW = cssW < 520 ? 94 : (isFullscreen ? 176 : 134);
+      cssH = HEADER_H + rows.length * ROW_H + PAD_B;
+      const dpr = Math.min(2, window.devicePixelRatio || 1);
+      canvas.width = Math.round(cssW * dpr);
+      canvas.height = Math.round(cssH * dpr);
+      canvas.style.width = `${cssW}px`;
+      canvas.style.height = `${cssH}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      recomputeLabels();
+      draw();
+    }
+
+    function draw() {
+      rafId = 0;
+      ctx.clearRect(0, 0, cssW, cssH);
+
+      const plotW = Math.max(40, cssW - labelW - PAD_R);
+      const scrubbing = hoverX !== null && hoverX >= labelW && hoverX <= cssW - PAD_R;
+      const hoverTimeMs = scrubbing ? xToTime(hoverX) : null;
+
+      // Time axis ticks & vertical gridlines
+      const ticks = cssW < 520 ? 4 : (isFullscreen ? 9 : 5);
+      ctx.font = '500 10.5px Inter, system-ui, sans-serif';
+      ctx.textBaseline = 'middle';
+
+      for (let i = 0; i < ticks; i++) {
+        const frac = ticks === 1 ? 0 : i / (ticks - 1);
+        const x = labelW + frac * plotW;
+        const tMs = ov.sessionStartMs + frac * spanMs;
+
+        ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(Math.round(x) + 0.5, HEADER_H - 2);
+        ctx.lineTo(Math.round(x) + 0.5, cssH - PAD_B);
+        ctx.stroke();
+
+        ctx.fillStyle = '#949ba4';
+        ctx.textAlign = i === 0 ? 'left' : (i === ticks - 1 ? 'right' : 'center');
+        ctx.fillText(formatTimeShort(new Date(tMs)), x, 11);
+      }
+
+      // Header bottom divider
+      ctx.strokeStyle = 'rgba(255,255,255,0.1)';
+      ctx.beginPath();
+      ctx.moveTo(0, HEADER_H - 0.5);
+      ctx.lineTo(cssW, HEADER_H - 0.5);
+      ctx.stroke();
+
+      // Rows & dumbbell intervals (o─────o)
+      const radius = 4;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        const rowTop = HEADER_H + i * ROW_H;
+        const cy = rowTop + ROW_H / 2;
+
+        // Check if this user is connected at hoverTimeMs
+        let activeAtHover = false;
+        if (hoverTimeMs !== null) {
+          for (let k = 0; k < r.intervals.length; k++) {
+            const seg = r.intervals[k];
+            if (hoverTimeMs >= seg.start && hoverTimeMs <= seg.end) {
+              activeAtHover = true;
+              break;
+            }
+          }
+        }
+
+        // Row background highlight / zebra stripe
+        if (i === hoverRow) {
+          ctx.fillStyle = 'rgba(88, 101, 242, 0.14)';
+          ctx.fillRect(0, rowTop, cssW, ROW_H);
+        } else if (i % 2 === 1) {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.018)';
+          ctx.fillRect(0, rowTop, cssW, ROW_H);
+        }
+
+        const dimmed = scrubbing && !activeAtHover && i !== hoverRow;
+        ctx.save();
+        ctx.globalAlpha = dimmed ? 0.28 : 1;
+
+        // User name label (pre-truncated on resize for zero per-frame measureText)
+        ctx.font = (i === hoverRow || activeAtHover)
+          ? '600 11.5px Inter, system-ui, sans-serif'
+          : '500 11.5px Inter, system-ui, sans-serif';
+        ctx.fillStyle = r.color;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(r.shortLabel, 6, cy);
+
+        // Draw each [start, end] dumbbell segment
+        for (let k = 0; k < r.intervals.length; k++) {
+          const seg = r.intervals[k];
+          const x1 = timeToX(seg.start);
+          const x2 = Math.max(x1 + 2, timeToX(seg.end));
+
+          // Connecting line
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = (i === hoverRow || activeAtHover) ? 2.6 : 2;
+          ctx.beginPath();
+          ctx.moveTo(x1, cy);
+          ctx.lineTo(x2, cy);
+          ctx.stroke();
+
+          // Left endpoint circle (Joined)
+          ctx.fillStyle = '#232428';
+          ctx.strokeStyle = r.color;
+          ctx.lineWidth = 1.9;
+          ctx.beginPath();
+          ctx.arc(x1, cy, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+
+          // Right endpoint circle (Left)
+          ctx.beginPath();
+          ctx.arc(x2, cy, radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
+        }
+
+        // Intersection highlight dot on active overlap at scrubber
+        if (scrubbing && activeAtHover) {
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(hoverX, cy, 3, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        ctx.restore();
+      }
+
+      // Vertical hover scrubber line
+      if (scrubbing) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.38)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([3, 3]);
+        ctx.beginPath();
+        ctx.moveTo(Math.round(hoverX) + 0.5, HEADER_H);
+        ctx.lineTo(Math.round(hoverX) + 0.5, cssH - PAD_B);
+        ctx.stroke();
+        ctx.setLineDash([]);
+      }
+    }
+
+    function updateTooltip(clientX, clientY) {
+      const scrubbing = hoverX !== null && hoverX >= labelW && hoverX <= cssW - PAD_R;
+      if (!scrubbing && hoverRow < 0) {
+        tooltip.classList.add('hidden');
+        return;
+      }
+
+      const hoverTimeMs = scrubbing ? xToTime(hoverX) : null;
+      const lines = [];
+
+      if (hoverTimeMs !== null) {
+        let overlapCount = 0;
+        for (let i = 0; i < rows.length; i++) {
+          const segs = rows[i].intervals;
+          for (let k = 0; k < segs.length; k++) {
+            if (hoverTimeMs >= segs[k].start && hoverTimeMs <= segs[k].end) {
+              overlapCount++;
+              break;
+            }
+          }
+        }
+        lines.push(`<div class="ov-tt-time">${escapeHtml(formatTimeShort(new Date(hoverTimeMs)))} · <strong>${overlapCount}</strong> in VC</div>`);
+      }
+
+      if (hoverRow >= 0 && hoverRow < rows.length) {
+        const r = rows[hoverRow];
+        lines.push(`<div class="ov-tt-user" style="color:${r.color}">${escapeHtml(r.name)} <span class="ov-tt-dur">(${escapeHtml(formatDurationMs(r.totalMs))} total)</span></div>`);
+        // Show hovered segment or first few segments
+        let matchedSeg = null;
+        if (hoverTimeMs !== null) {
+          matchedSeg = r.intervals.find((s) => hoverTimeMs >= s.start && hoverTimeMs <= s.end) || null;
+        }
+        if (matchedSeg) {
+          lines.push(`<div class="ov-tt-seg">Session: ${escapeHtml(formatTimeShort(new Date(matchedSeg.start)))} → ${escapeHtml(formatTimeShort(new Date(matchedSeg.end)))}${matchedSeg.inferredEnd ? ' (VC end)' : ''} · ${escapeHtml(formatDurationMs(matchedSeg.end - matchedSeg.start))}</div>`);
+        } else {
+          lines.push(`<div class="ov-tt-seg">${r.intervals.length} session${r.intervals.length === 1 ? '' : 's'} · Click row to filter chat</div>`);
+        }
+      }
+
+      tooltip.innerHTML = lines.join('');
+      tooltip.classList.remove('hidden');
+
+      const sectionRect = scrollEl.parentElement.getBoundingClientRect();
+      const ttW = tooltip.offsetWidth || 220;
+      const ttH = tooltip.offsetHeight || 56;
+      let left = clientX - sectionRect.left + 14;
+      if (left + ttW > sectionRect.width - 8) {
+        left = Math.max(8, clientX - sectionRect.left - ttW - 14);
+      }
+      let top = clientY - sectionRect.top - ttH - 10;
+      if (top < 8) top = clientY - sectionRect.top + 14;
+      tooltip.style.left = `${left}px`;
+      tooltip.style.top = `${top}px`;
+    }
+
+    const onMove = (e) => {
+      const rect = canvas.getBoundingClientRect();
+      const x = e.clientX - rect.left;
+      const y = e.clientY - rect.top;
+      hoverX = x;
+      hoverRow = y >= HEADER_H ? Math.floor((y - HEADER_H) / ROW_H) : -1;
+      if (hoverRow >= rows.length) hoverRow = -1;
+      canvas.style.cursor = hoverRow >= 0 ? 'pointer' : 'crosshair';
+      if (!rafId) rafId = requestAnimationFrame(draw);
+      updateTooltip(e.clientX, e.clientY);
+    };
+
+    const onLeave = () => {
+      hoverX = null;
+      hoverRow = -1;
+      tooltip.classList.add('hidden');
+      if (!rafId) rafId = requestAnimationFrame(draw);
+    };
+
+    const onClick = () => {
+      if (hoverRow >= 0 && hoverRow < rows.length) {
+        const uid = rows[hoverRow].id;
+        closeOverview();
+        toggleUserFilter(uid);
+      }
+    };
+
+    const setFullscreen = (next) => {
+      isFullscreen = Boolean(next);
+      sectionEl.classList.toggle('ov-fullscreen', isFullscreen);
+      if (btnFullscreen) {
+        btnFullscreen.classList.toggle('active', isFullscreen);
+        btnFullscreen.innerHTML = isFullscreen
+          ? `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"></polyline><polyline points="20 10 14 10 14 4"></polyline><line x1="14" y1="10" x2="21" y2="3"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><span>Exit Fullscreen</span>`
+          : `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"></polyline><polyline points="9 21 3 21 3 15"></polyline><line x1="21" y1="3" x2="14" y2="10"></line><line x1="3" y1="21" x2="10" y2="14"></line></svg><span>Fullscreen</span>`;
+      }
+      requestAnimationFrame(() => resize());
+    };
+
+    const onFullscreenClick = () => setFullscreen(!isFullscreen);
+    if (btnFullscreen) {
+      btnFullscreen.addEventListener('click', onFullscreenClick);
+    }
+
+    const sortBtns = sectionEl.querySelectorAll('[data-overlap-sort]');
+    const onSortClick = (e) => {
+      const btn = e.currentTarget;
+      const next = btn.getAttribute('data-overlap-sort');
+      if (!next || next === sortMode) return;
+      sortMode = next;
+      sortBtns.forEach((b) => b.classList.toggle('active', b === btn));
+      buildRows();
+      resize();
+    };
+    sortBtns.forEach((b) => b.addEventListener('click', onSortClick));
+
+    canvas.addEventListener('mousemove', onMove);
+    canvas.addEventListener('mouseleave', onLeave);
+    canvas.addEventListener('click', onClick);
+
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => resize());
+      ro.observe(scrollEl);
+    }
+    resize();
+
+    overlapCleanup = () => {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (ro) ro.disconnect();
+      sectionEl.classList.remove('ov-fullscreen');
+      canvas.removeEventListener('mousemove', onMove);
+      canvas.removeEventListener('mouseleave', onLeave);
+      canvas.removeEventListener('click', onClick);
+      if (btnFullscreen) btnFullscreen.removeEventListener('click', onFullscreenClick);
+      sortBtns.forEach((b) => b.removeEventListener('click', onSortClick));
+    };
   }
 
   function closeOverview() {
+    if (overlapCleanup) {
+      overlapCleanup();
+      overlapCleanup = null;
+    }
     if (el.overviewModal) {
       el.overviewModal.classList.add('hidden');
     }
@@ -1745,20 +2171,27 @@
       syncBackdrop();
     });
 
-    // Search
+    // Search (only re-renders filter banner + messages, avoiding sidebar/welcome rebuilds)
+    const refreshFilteredMessages = () => {
+      const active = getActiveTranscript();
+      if (!active) return;
+      updateFilterBanner(active.data.peopleById);
+      renderMessages(active);
+    };
+
     let searchTimer = null;
     el.searchInput.addEventListener('input', () => {
       state.searchQuery = el.searchInput.value;
       el.btnClearSearch.classList.toggle('hidden', !state.searchQuery);
       clearTimeout(searchTimer);
-      searchTimer = setTimeout(() => renderActiveTranscript(), 120);
+      searchTimer = setTimeout(refreshFilteredMessages, 120);
     });
 
     el.btnClearSearch.addEventListener('click', () => {
       state.searchQuery = '';
       el.searchInput.value = '';
       el.btnClearSearch.classList.add('hidden');
-      renderActiveTranscript();
+      refreshFilteredMessages();
     });
 
     el.btnClearFilters.addEventListener('click', () => {
@@ -1769,13 +2202,19 @@
       renderActiveTranscript();
     });
 
-    // Lightbox
+    // Lightbox & Escape
     el.lightboxClose.addEventListener('click', closeLightbox);
     el.lightbox.addEventListener('click', (e) => {
       if (e.target === el.lightbox) closeLightbox();
     });
     window.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        const fsSection = document.querySelector('#ovOverlapSection.ov-fullscreen');
+        if (fsSection) {
+          const btn = document.getElementById('btnOverlapFullscreen');
+          if (btn) btn.click();
+          return;
+        }
         closeLightbox();
         closeOverview();
       }

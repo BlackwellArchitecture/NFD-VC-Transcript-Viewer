@@ -38,11 +38,16 @@
     return `hsl(${Math.round(((h % 360) + 360) % 360)}, ${Math.round(s)}%, ${Math.round(l)}%)`;
   }
 
-  // Returns deterministic color metadata for a Discord ID
+  const colorCache = new Map();
+
+  // Returns deterministic color metadata for a Discord ID (cached O(1))
   function getUserColorInfo(userId, isBot) {
     const id = String(userId || '0');
+    if (colorCache.has(id)) {
+      return colorCache.get(id);
+    }
     if (id === MR_NIGHTFALL_ID) {
-      return {
+      const nf = {
         hexOrCss: '#c93b3b',
         hue: 0,
         sat: 58,
@@ -51,6 +56,8 @@
         bgDark: '#26090c',
         bgMid: '#591218'
       };
+      colorCache.set(id, nf);
+      return nf;
     }
 
     const rng = createRng('color:' + id);
@@ -68,7 +75,7 @@
     const accentShift = (rng() > 0.5 ? 1 : -1) * (110 + Math.floor(rng() * 80));
     const accentHue = (hue + accentShift + 360) % 360;
 
-    return {
+    const info = {
       hexOrCss: hsl(hue, sat, baseLight),
       hue,
       sat,
@@ -78,6 +85,8 @@
       bgDark: hsl(hue, 32 + Math.floor(rng() * 20), 16 + Math.floor(rng() * 8)),
       bgMid: hsl((hue + 18) % 360, 42 + Math.floor(rng() * 20), 26 + Math.floor(rng() * 10))
     };
+    colorCache.set(id, info);
+    return info;
   }
 
   function getUserColor(userId, isBot) {
