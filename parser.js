@@ -26,6 +26,13 @@
   const QUARK_REACTOR_RE = /^(\d{15,22})\s+\(initial reactor\)\s*$/i;
   const LEGACY_BOT_TAG_RE = /#\d{4}$/;
 
+  // ModMail log patterns
+  const MODMAIL_BOT_ID = '575252669443211264';
+  const MODMAIL_LINE_RE = /^\[(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\]\s+(.+?)\s+\((User|Staff|Comment)\):\s*(.*)$/;
+  const MODMAIL_CLOSED_RE = /^Closed the ticket(?::\s*([\s\S]*))?$/i;
+  const MODMAIL_CLOSE_CMD_RE = /^=(?:a?close|sclose)(?:\s+([\s\S]*))?$/i;
+  const MODMAIL_ATTACHMENT_RE = /\s*\(Attachment:\s*(https?:\/\/[^\s)]+)\)/g;
+
   function detectLogFormat(rawText) {
     const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const lines = normalized.split('\n');
@@ -33,6 +40,7 @@
 
     let sawQuarkSep = false;
     let sawQuarkHeader = false;
+    let sawModMailLine = false;
     let sawNightfallTimestamp = false;
     let sawNightfallHeader = 0;
 
@@ -46,6 +54,9 @@
       } else if (QUARK_HEADER_RE.test(trimmed)) {
         sawQuarkHeader = true;
         break;
+      } else if (MODMAIL_LINE_RE.test(line)) {
+        sawModMailLine = true;
+        break;
       } else if (TIMESTAMP_LINE_RE.test(line)) {
         sawNightfallTimestamp = true;
         break;
@@ -54,6 +65,7 @@
       }
     }
 
+    if (sawModMailLine) return 'modmail';
     if (sawQuarkHeader) return 'quark';
     if (sawNightfallTimestamp || sawNightfallHeader >= 2) return 'nightfall';
     if (sawQuarkSep && QUARK_HEADER_RE.test(normalized)) return 'quark';
@@ -857,9 +869,345 @@
     };
   }
 
+  function extractFilenameFromUrl(url) {
+    try {
+      const u = new URL(url);
+      const parts = u.pathname.split('/').filter(Boolean);
+      const last = parts[parts.length - 1] || 'attachment';
+      return decodeURIComponent(last);
+    } catch {
+      const clean = String(url).split('?')[0];
+      return clean.split('/').pop() || 'attachment';
+    }
+  }
+
+  function parseModMailTranscript(normalized, fileName) {
+    const lines = normalized.split('\n');
+    const ticketIdMatch = String(fileName || '').match(/(\d{15,22})/);
+
+    const meta = {
+      source: 'modmail',
+      sourceLabel: 'ModMail',
+      fileName: fileName || 'modmail_log.txt',
+      title: fileName ? fileName.replace(/\.txt$/i, '') : 'ModMail Ticket',
+      type: 'Open',
+      ownerName: '',
+      ownerId: '',
+      ticketUsers: [],
+      ticketClosed: false,
+      startUtc: '',
+      startDate: null,
+      endUtc: '',
+      endDate: null,
+      declaredMessages: null,
+      declaredAttachments: null,
+      channelId: ticketIdMatch ? ticketIdMatch[1] : ''
+    };
+
+    const peopleMap = new Map();
+
+    function ensureModMailPerson(username, role) {
+      const cleanName = (username || 'Unknown').trim();
+      const id = 'mm:' + cleanName.toLowerCase();
+      let p = peopleMap.get(id);
+      if (!p) {
+        p = {
+          id,
+          name: cleanName,
+          isBot: false,
+          isOwner: false,
+          isTicketUser: false,
+          isStaff: false,
+          messageCount: 0,
+          userMessageCount: 0,
+          staffReplyCount: 0,
+          commentCount: 0,
+          joinedCount: 0
+        };
+        peopleMap.set(id, p);
+      }
+      if (role === 'User') {
+        p.isTicketUser = true;
+        p.isOwner = true;
+      } else {
+        p.isStaff = true;
+      }
+      return p;
+    }
+
+    // Pass 1: group lines into raw ModMail records (supporting multiline messages)
+    const rawRecords = [];
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const m = line.match(MODMAIL_LINE_RE);
+      if (m) {
+        rawRecords.push({
+          timestampUtc: m[1],
+          timestamp: parseUtcString(m[1]),
+          username: m[2].trim(),
+          role: m[3], // 'User' | 'Staff' | 'Comment'
+          lines: [m[4]]
+        });
+      } else if (rawRecords.length > 0) {
+        rawRecords[rawRecords.length - 1].lines.push(line);
+      }
+    }
+
+    // Pass 2: build structured entries
+    const entries = [];
+    let userMessageCount = 0;
+    let staffReplyCount = 0;
+    let commentCount = 0;
+
+    for (let i = 0; i < rawRecords.length; i++) {
+      const rec = rawRecords[i];
+      const rawContent = rec.lines.join('\n').replace(/\s+$/, '');
+
+      // Extract inline (Attachment: https://...) tokens
+      const files = [];
+      let content = rawContent.replace(MODMAIL_ATTACHMENT_RE, (_, url) => {
+        files.push({
+          name: extractFilenameFromUrl(url),
+          size: '',
+          path: url,
+          url
+        });
+        return '';
+      }).trim();
+
+      if (!meta.startUtc && rec.timestampUtc) {
+        meta.startUtc = `${rec.timestampUtc} UTC`;
+        meta.startDate = rec.timestamp;
+      }
+      if (rec.timestampUtc) {
+        meta.endUtc = `${rec.timestampUtc} UTC`;
+        meta.endDate = rec.timestamp;
+      }
+
+      const person = ensureModMailPerson(rec.username, rec.role);
+
+      if (rec.role === 'User') {
+        person.messageCount++;
+        person.userMessageCount++;
+        userMessageCount++;
+        if (!meta.ticketUsers.includes(person.name)) {
+          meta.ticketUsers.push(person.name);
+        }
+        if (!meta.ownerName) {
+          meta.ownerName = person.name;
+          meta.ownerId = person.id;
+        }
+        entries.push({
+          index: entries.length,
+          kind: 'message',
+          modmailRole: 'user',
+          timestampUtc: rec.timestampUtc,
+          timestamp: rec.timestamp,
+          authorName: person.name,
+          authorId: person.id,
+          isBot: false,
+          isEdited: false,
+          deletedAtUtc: null,
+          deletedAt: null,
+          content,
+          embeds: [],
+          files,
+          stickers: [],
+          editHistory: [],
+          reply: null,
+          isForwarded: false
+        });
+      } else if (rec.role === 'Staff') {
+        person.messageCount++;
+        person.staffReplyCount++;
+
+        const closedMatch = content.match(MODMAIL_CLOSED_RE);
+        if (closedMatch) {
+          meta.ticketClosed = true;
+          const reason = (closedMatch[1] || '').trim();
+          entries.push({
+            index: entries.length,
+            kind: 'message',
+            modmailRole: 'close',
+            timestampUtc: rec.timestampUtc,
+            timestamp: rec.timestamp,
+            authorName: 'ModMail',
+            authorId: MODMAIL_BOT_ID,
+            staffName: person.name,
+            staffId: person.id,
+            isBot: true,
+            isEdited: false,
+            deletedAtUtc: null,
+            deletedAt: null,
+            content: '',
+            embeds: [
+              {
+                title: 'Ticket Closed',
+                body: reason || 'Ticket closed.',
+                footer: '',
+                color: '#ed4245',
+                modmailEmbedType: 'close',
+                staffName: person.name,
+                staffId: person.id
+              }
+            ],
+            files,
+            stickers: [],
+            editHistory: [],
+            reply: null,
+            isForwarded: false
+          });
+        } else {
+          staffReplyCount++;
+          entries.push({
+            index: entries.length,
+            kind: 'message',
+            modmailRole: 'staff',
+            timestampUtc: rec.timestampUtc,
+            timestamp: rec.timestamp,
+            authorName: 'ModMail',
+            authorId: MODMAIL_BOT_ID,
+            staffName: person.name,
+            staffId: person.id,
+            isBot: true,
+            isEdited: false,
+            deletedAtUtc: null,
+            deletedAt: null,
+            content: '',
+            embeds: [
+              {
+                title: 'Message Received',
+                body: content,
+                footer: '',
+                color: '#f26522',
+                modmailEmbedType: 'staff',
+                staffName: person.name,
+                staffId: person.id
+              }
+            ],
+            files,
+            stickers: [],
+            editHistory: [],
+            reply: null,
+            isForwarded: false
+          });
+        }
+      } else {
+        // Internal Staff Comment
+        person.messageCount++;
+        person.commentCount++;
+        commentCount++;
+
+        const closeCmdMatch = content.match(MODMAIL_CLOSE_CMD_RE);
+        entries.push({
+          index: entries.length,
+          kind: 'message',
+          modmailRole: 'comment',
+          isCloseCommand: Boolean(closeCmdMatch),
+          timestampUtc: rec.timestampUtc,
+          timestamp: rec.timestamp,
+          authorName: person.name,
+          authorId: person.id,
+          isBot: false,
+          isEdited: false,
+          deletedAtUtc: null,
+          deletedAt: null,
+          content,
+          embeds: [],
+          files,
+          stickers: [],
+          editHistory: [],
+          reply: null,
+          isForwarded: false
+        });
+
+        // If staff ran =aclose / =close and no Staff "Closed the ticket" entry follows,
+        // synthesize a Ticket Closed card so the ticket closure is always visible.
+        if (closeCmdMatch) {
+          const nextRec = rawRecords[i + 1];
+          const nextIsStaffClose =
+            nextRec &&
+            nextRec.role === 'Staff' &&
+            MODMAIL_CLOSED_RE.test(nextRec.lines.join('\n').trim());
+          if (!nextIsStaffClose) {
+            meta.ticketClosed = true;
+            const reason = (closeCmdMatch[1] || '').trim();
+            entries.push({
+              index: entries.length,
+              kind: 'message',
+              modmailRole: 'close',
+              isSynthesizedClose: true,
+              timestampUtc: rec.timestampUtc,
+              timestamp: rec.timestamp,
+              authorName: 'ModMail',
+              authorId: MODMAIL_BOT_ID,
+              staffName: person.name,
+              staffId: person.id,
+              isBot: true,
+              isEdited: false,
+              deletedAtUtc: null,
+              deletedAt: null,
+              content: '',
+              embeds: [
+                {
+                  title: 'Ticket Closed',
+                  body: reason || 'No reason provided.',
+                  footer: '',
+                  color: '#ed4245',
+                  modmailEmbedType: 'close',
+                  staffName: person.name,
+                  staffId: person.id
+                }
+              ],
+              files: [],
+              stickers: [],
+              editHistory: [],
+              reply: null,
+              isForwarded: false
+            });
+          }
+        }
+      }
+    }
+
+    if (meta.ticketUsers.length > 0) {
+      meta.title = meta.ticketUsers[0];
+    }
+    meta.type = meta.ticketClosed ? 'Closed' : 'Open';
+
+    const people = Array.from(peopleMap.values()).sort((a, b) => {
+      if (a.isTicketUser !== b.isTicketUser) return a.isTicketUser ? -1 : 1;
+      if (b.staffReplyCount !== a.staffReplyCount) return b.staffReplyCount - a.staffReplyCount;
+      if (b.messageCount !== a.messageCount) return b.messageCount - a.messageCount;
+      return a.name.localeCompare(b.name);
+    });
+
+    const stats = {
+      totalEntries: entries.length,
+      messageCount: entries.length,
+      systemCount: 0,
+      userMessageCount,
+      staffReplyCount,
+      commentCount,
+      attachmentCount: entries.reduce((acc, e) => acc + (e.files ? e.files.length : 0), 0),
+      peopleCount: people.length
+    };
+
+    return {
+      meta,
+      entries,
+      people,
+      peopleById: peopleMap,
+      stats
+    };
+  }
+
   function parseTranscript(rawText, fileName) {
     const normalized = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
     const format = detectLogFormat(normalized);
+    if (format === 'modmail') {
+      return parseModMailTranscript(normalized, fileName);
+    }
     if (format === 'quark') {
       return parseQuarkTranscript(normalized, fileName);
     }
@@ -869,6 +1217,7 @@
   global.TranscriptParser = {
     detectLogFormat,
     parseTranscript,
-    parseUtcString
+    parseUtcString,
+    MODMAIL_BOT_ID
   };
 })(window);

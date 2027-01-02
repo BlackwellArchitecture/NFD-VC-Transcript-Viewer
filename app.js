@@ -15,8 +15,18 @@
       label: 'Quark',
       icon: 'assets/quark.webp',
       cls: 'source-quark'
+    },
+    modmail: {
+      label: 'ModMail',
+      icon: 'assets/modmail.webp',
+      cls: 'source-modmail'
     }
   };
+
+  const VC_SPEAKER_SVG_20 = `<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor"><path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195ZM14 9.00195C15.654 9.00195 17 10.349 17 12.002C17 13.657 15.654 15.002 14 15.002V13.002C14.551 13.002 15 12.553 15 12.002C15 11.451 14.551 11.002 14 11.002V9.00195Z"/></svg>`;
+  const MODMAIL_ENVELOPE_SVG_20 = `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`;
+  const MODMAIL_ENVELOPE_SVG_16 = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path><polyline points="22,6 12,13 2,6"></polyline></svg>`;
+  const GHOST_COMMENT_AVATAR_SVG = `<svg viewBox="0 0 40 40" width="40" height="40" aria-hidden="true"><rect width="40" height="40" rx="20" fill="#2b2d31"/><path d="M12 14.5C12 12.567 13.567 11 15.5 11h9C26.433 11 28 12.567 28 14.5v6c0 1.933-1.567 3.5-3.5 3.5h-6.2l-3.8 3.2c-.5.42-1.25.06-1.25-.6V24h-.25C12.75 24 12 22.6 12 20.5v-6z" fill="#6d747e" opacity="0.9"/><circle cx="16.2" cy="17.5" r="1.35" fill="#2b2d31"/><circle cx="20" cy="17.5" r="1.35" fill="#2b2d31"/><circle cx="23.8" cy="17.5" r="1.35" fill="#2b2d31"/></svg>`;
 
   function getSourceInfo(source) {
     return SOURCE_INFO[source] || SOURCE_INFO.nightfall;
@@ -51,6 +61,7 @@
     pfpStyle: localStorage.getItem('nfd_pfp_style') || 'shapes',
     showSystem: true,
     showDeleted: true,
+    showComments: true,
     showMembers: true,
     searchQuery: '',
     filterUserId: null
@@ -66,6 +77,7 @@
     btnOpenPicker: document.getElementById('btnOpenPicker'),
     btnHeroOpen: document.getElementById('btnHeroOpen'),
     btnToggleLeft: document.getElementById('btnToggleLeft'),
+    channelHeaderIcon: document.getElementById('channelHeaderIcon'),
     channelTitle: document.getElementById('channelTitle'),
     channelSourceBadge: document.getElementById('channelSourceBadge'),
     channelTypeBadge: document.getElementById('channelTypeBadge'),
@@ -75,9 +87,11 @@
     btnClockFormat: document.getElementById('btnClockFormat'),
     btnDetailedTime: document.getElementById('btnDetailedTime'),
     pfpStyleSelect: document.getElementById('pfpStyleSelect'),
+    btnToggleComments: document.getElementById('btnToggleComments'),
     btnToggleSystem: document.getElementById('btnToggleSystem'),
     btnToggleDeleted: document.getElementById('btnToggleDeleted'),
     btnOverview: document.getElementById('btnOverview'),
+    overviewModalTitle: document.getElementById('overviewModalTitle'),
     btnToggleMembers: document.getElementById('btnToggleMembers'),
     overviewModal: document.getElementById('overviewModal'),
     overviewSubtitle: document.getElementById('overviewSubtitle'),
@@ -308,7 +322,7 @@
         });
       }
 
-      // 3. Raw Discord ID mentions <@1234567890>, <@!1234567890>, or role <@&1234567890>
+      // 3. Raw Discord ID mentions <@1234567890>, <@!1234567890>, role <@&1234567890>, channel <#1234567890>
       if (work.indexOf('<@') !== -1) {
         work = work.replace(/<@&(\d{15,22})>/g, (_, rid) => {
           return pushToken(`<span class="mention-pill role-mention" title="Role ID: ${escapeHtml(rid)}">@role-${escapeHtml(rid.slice(-4))}</span>`);
@@ -320,7 +334,33 @@
         });
       }
 
-      // 4. Custom emojis :name:
+      if (work.indexOf('<#') !== -1) {
+        work = work.replace(/<#(\d{15,22})>/g, (_, cid) => {
+          return pushToken(`<span class="mention-pill channel-mention" title="Channel ID: ${escapeHtml(cid)}">#channel-${escapeHtml(cid.slice(-4))}</span>`);
+        });
+      }
+
+      // 3b. Discord timestamps <t:1796828400:t>
+      if (work.indexOf('<t:') !== -1) {
+        work = work.replace(/<t:(\d{9,12})(?::([tTdDfFR]))?>/g, (_, unixStr, style) => {
+          const dt = new Date(Number(unixStr) * 1000);
+          if (isNaN(dt.getTime())) return _;
+          const label = (style === 't' || style === 'T') ? formatTimeShort(dt) : formatTimeFull(dt);
+          return pushToken(`<span class="discord-ts" title="${escapeHtml(formatTimeFull(dt))}">${escapeHtml(label)}</span>`);
+        });
+      }
+
+      // 4. Raw Discord custom emojis <:name:id> or <a:name:id>
+      if (work.indexOf('<:') !== -1 || work.indexOf('<a:') !== -1) {
+        work = work.replace(/<(a?):([a-zA-Z0-9_]{2,32}):(\d{15,22})>/g, (_, anim, name, eid) => {
+          const ext = anim ? 'gif' : 'webp';
+          const safeName = escapeHtml(name);
+          const url = `https://cdn.discordapp.com/emojis/${eid}.${ext}?size=48`;
+          return pushToken(`<img class="custom-emoji-img" src="${url}" alt=":${safeName}:" title=":${safeName}:" loading="lazy" onerror="this.outerHTML='<span class=\\'custom-emoji\\'>:${safeName}:</span>'" />`);
+        });
+      }
+
+      // 4b. Custom emojis :name:
       if (work.indexOf(':') !== -1) {
         work = work.replace(/:([a-zA-Z0-9_]{2,32}):/g, (_, name) => {
           return pushToken(`<span class="custom-emoji" title="Custom emoji :${escapeHtml(name)}:">:${escapeHtml(name)}:</span>`);
@@ -504,12 +544,14 @@
       const msgCount = item.data.stats.messageCount;
       const typeStr = item.data.meta.type ? `${item.data.meta.type} · ` : '';
       const srcInfo = getSourceInfo(item.data.meta.source);
+      const isModMail = item.data.meta.source === 'modmail';
+      const itemIconSvg = isModMail
+        ? MODMAIL_ENVELOPE_SVG_16
+        : `<svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor"><path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195Z"/></svg>`;
 
       div.innerHTML = `
         <span class="vc-icon">
-          <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
-            <path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195Z"/>
-          </svg>
+          ${itemIconSvg}
         </span>
         <div class="transcript-item-info">
           <div class="transcript-item-title">${escapeHtml(item.data.meta.title)}</div>
@@ -541,6 +583,10 @@
       el.emptyState.classList.remove('hidden');
       el.transcriptContent.classList.add('hidden');
       el.channelTitle.textContent = 'Select a Transcript';
+      if (el.channelHeaderIcon) {
+        el.channelHeaderIcon.innerHTML = VC_SPEAKER_SVG_20;
+        el.channelHeaderIcon.title = 'Voice Channel Text';
+      }
       if (el.channelSourceBadge) {
         el.channelSourceBadge.classList.add('hidden');
         el.channelSourceBadge.innerHTML = '';
@@ -550,6 +596,9 @@
       el.channelMetaText.textContent = '';
       el.filterBanner.classList.add('hidden');
       if (el.btnOverview) el.btnOverview.classList.add('hidden');
+      if (el.btnToggleComments) el.btnToggleComments.classList.add('hidden');
+      if (el.btnToggleSystem) el.btnToggleSystem.classList.remove('hidden');
+      if (el.btnToggleDeleted) el.btnToggleDeleted.classList.remove('hidden');
       closeOverview();
       el.memberList.innerHTML = '<div class="member-empty">Load a transcript to see participants.</div>';
       return;
@@ -557,12 +606,23 @@
 
     const { meta, entries, people, peopleById, stats } = active.data;
     const srcInfo = getSourceInfo(meta.source);
+    const isModMail = meta.source === 'modmail';
 
     el.emptyState.classList.add('hidden');
     el.transcriptContent.classList.remove('hidden');
-    if (el.btnOverview) el.btnOverview.classList.remove('hidden');
+    if (el.btnOverview) {
+      el.btnOverview.classList.remove('hidden');
+      el.btnOverview.title = isModMail ? 'ModMail Ticket Overview & Statistics' : 'VC Chat Overview & Statistics';
+    }
+    if (el.btnToggleComments) el.btnToggleComments.classList.toggle('hidden', !isModMail);
+    if (el.btnToggleSystem) el.btnToggleSystem.classList.toggle('hidden', isModMail);
+    if (el.btnToggleDeleted) el.btnToggleDeleted.classList.toggle('hidden', isModMail);
 
     // Header
+    if (el.channelHeaderIcon) {
+      el.channelHeaderIcon.innerHTML = isModMail ? MODMAIL_ENVELOPE_SVG_20 : VC_SPEAKER_SVG_20;
+      el.channelHeaderIcon.title = isModMail ? 'ModMail Ticket' : 'Voice Channel Text';
+    }
     el.channelTitle.textContent = meta.title;
     if (el.channelSourceBadge) {
       el.channelSourceBadge.className = `source-badge ${srcInfo.cls}`;
@@ -574,17 +634,25 @@
     }
     if (meta.type) {
       el.channelTypeBadge.textContent = meta.type;
-      el.channelTypeBadge.classList.remove('hidden');
+      el.channelTypeBadge.className = 'type-badge' + (isModMail ? (meta.ticketClosed ? ' type-badge-closed' : ' type-badge-open') : '');
     } else {
-      el.channelTypeBadge.classList.add('hidden');
+      el.channelTypeBadge.className = 'type-badge hidden';
     }
 
     const duration = formatDuration(meta.startDate, meta.endDate);
     const metaPieces = [];
-    if (meta.ownerName) metaPieces.push(`Owner: ${meta.ownerName}`);
-    if (duration) metaPieces.push(duration);
-    metaPieces.push(`${stats.messageCount} messages`);
-    if (stats.attachmentCount > 0) metaPieces.push(`${stats.attachmentCount} files`);
+    if (isModMail) {
+      if (duration) metaPieces.push(duration);
+      metaPieces.push(`${stats.userMessageCount || 0} user`);
+      metaPieces.push(`${stats.staffReplyCount || 0} staff`);
+      if (stats.commentCount) metaPieces.push(`${stats.commentCount} comments`);
+      if (stats.attachmentCount > 0) metaPieces.push(`${stats.attachmentCount} files`);
+    } else {
+      if (meta.ownerName) metaPieces.push(`Owner: ${meta.ownerName}`);
+      if (duration) metaPieces.push(duration);
+      metaPieces.push(`${stats.messageCount} messages`);
+      if (stats.attachmentCount > 0) metaPieces.push(`${stats.attachmentCount} files`);
+    }
     el.channelMetaText.textContent = metaPieces.join(' · ');
     el.channelMetaDivider.classList.remove('hidden');
 
@@ -598,7 +666,7 @@
     renderMessages(active);
 
     // Members
-    renderMemberSidebar(people);
+    renderMemberSidebar(people, meta.source);
   }
 
   function renderWelcomeCard(meta, stats) {
@@ -607,7 +675,46 @@
     const durStr = formatDuration(meta.startDate, meta.endDate);
     const ownerColor = meta.ownerId ? getUserColor(meta.ownerId) : 'var(--text-strong)';
     const srcInfo = getSourceInfo(meta.source);
+    const isModMail = meta.source === 'modmail';
 
+    if (isModMail) {
+      const altUsers = (meta.ticketUsers || []).slice(1);
+      el.channelWelcome.className = 'channel-welcome welcome-modmail';
+      el.channelWelcome.innerHTML = `
+        <div class="welcome-top">
+          <div class="welcome-icon welcome-icon-modmail">
+            <img src="${srcInfo.icon}" alt="ModMail" width="48" height="48" />
+          </div>
+          <div>
+            <h2 class="welcome-title">${escapeHtml(meta.title)}</h2>
+            <p class="welcome-sub">
+              ModMail Ticket Transcript · Logged by
+              <span class="inline-bot-ref"><img class="bot-inline-icon" src="${srcInfo.icon}" alt="ModMail" width="15" height="15" /><strong>ModMail</strong></span>${meta.ownerName ? ` · Opened by <strong style="color:${ownerColor}">${escapeHtml(meta.ownerName)}</strong>` : ''}${altUsers.length ? ` <span class="welcome-aka">(also ${escapeHtml(altUsers.join(', '))})</span>` : ''}
+            </p>
+          </div>
+          <button type="button" class="welcome-overview-btn" data-open-overview="1" title="Open ModMail Ticket Overview & Statistics">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="18" y1="20" x2="18" y2="10"></line>
+              <line x1="12" y1="20" x2="12" y2="4"></line>
+              <line x1="6" y1="20" x2="6" y2="14"></line>
+            </svg>
+            <span>Ticket Overview</span>
+          </button>
+        </div>
+        <div class="welcome-grid">
+          <span><strong>Opened:</strong> ${escapeHtml(startStr)}</span>
+          <span><strong>Last Activity:</strong> ${escapeHtml(endStr)}${durStr ? ` (${escapeHtml(durStr)})` : ''}</span>
+          ${meta.channelId ? `<span><strong>Ticket ID:</strong> <code>${escapeHtml(meta.channelId)}</code></span>` : ''}
+          <span><strong>User Messages:</strong> ${stats.userMessageCount || 0}</span>
+          <span><strong>Staff Replies:</strong> ${stats.staffReplyCount || 0}</span>
+          <span><strong>Internal Comments:</strong> ${stats.commentCount || 0}</span>
+          ${stats.attachmentCount ? `<span><strong>Attachments:</strong> ${stats.attachmentCount}</span>` : ''}
+        </div>
+      `;
+      return;
+    }
+
+    el.channelWelcome.className = 'channel-welcome';
     el.channelWelcome.innerHTML = `
       <div class="welcome-top">
         <div class="welcome-icon">
@@ -646,7 +753,8 @@
     const parts = [];
     if (state.filterUserId) {
       const p = peopleById.get(state.filterUserId);
-      parts.push(`User: ${p ? p.name : state.filterUserId} (${state.filterUserId})`);
+      const isPseudo = String(state.filterUserId).startsWith('mm:');
+      parts.push(isPseudo ? `User: ${p ? p.name : state.filterUserId}` : `User: ${p ? p.name : state.filterUserId} (${state.filterUserId})`);
     }
     if (state.searchQuery.trim()) {
       parts.push(`Search: "${state.searchQuery.trim()}"`);
@@ -698,12 +806,13 @@
         }
       } else {
         if (!state.showDeleted && entry.deletedAtUtc) continue;
-        if (state.filterUserId && entry.authorId !== state.filterUserId) continue;
+        if (!state.showComments && entry.modmailRole === 'comment') continue;
+        if (state.filterUserId && entry.authorId !== state.filterUserId && entry.staffId !== state.filterUserId) continue;
         if (queryLower) {
           const embedText = (entry.embeds || []).map((e) => `${e.title} ${e.body} ${e.footer}`).join(' ');
           const fileText = (entry.files || []).map((f) => f.name).join(' ');
           const stickerText = (entry.stickers || []).map((s) => s.name).join(' ');
-          const hay = `${entry.authorName} ${entry.authorId} ${entry.content} ${embedText} ${fileText} ${stickerText}`.toLowerCase();
+          const hay = `${entry.authorName} ${entry.staffName || ''} ${entry.authorId} ${entry.content} ${embedText} ${fileText} ${stickerText}`.toLowerCase();
           if (!hay.includes(queryLower)) continue;
         }
       }
@@ -722,6 +831,7 @@
     let cursor = 0;
     let lastDateKey = '';
     let lastGroupAuthorId = null;
+    let lastGroupModmailRole = null;
     let lastGroupTime = null;
 
     function renderBatch(limit) {
@@ -741,11 +851,13 @@
           frag.appendChild(divider);
           lastDateKey = dateKey;
           lastGroupAuthorId = null;
+          lastGroupModmailRole = null;
           lastGroupTime = null;
         }
 
         if (entry.kind === 'system') {
           lastGroupAuthorId = null;
+          lastGroupModmailRole = null;
           lastGroupTime = null;
           frag.appendChild(buildSystemRow(entry));
           continue;
@@ -756,15 +868,19 @@
           lastGroupTime &&
           entry.timestamp &&
           entry.timestamp - lastGroupTime <= 5 * 60 * 1000;
+        const sameModmailRole = (lastGroupModmailRole || null) === (entry.modmailRole || null);
         const canGroup =
           lastGroupAuthorId === entry.authorId &&
+          sameModmailRole &&
           withinWindow &&
           !entry.reply &&
           !entry.deletedAtUtc &&
-          !entry.isBot;
+          entry.modmailRole !== 'close' &&
+          (!entry.isBot || entry.modmailRole === 'staff');
 
         frag.appendChild(buildMessageRow(entry, !canGroup, peopleById, blobMap, searchRegex, mentionRegex));
         lastGroupAuthorId = entry.authorId;
+        lastGroupModmailRole = entry.modmailRole || null;
         lastGroupTime = entry.timestamp;
       }
 
@@ -846,10 +962,14 @@
 
   function buildMessageRow(entry, isGroupStart, peopleById, blobMap, searchRegex, mentionRegex) {
     const row = document.createElement('div');
+    const isModMailComment = entry.modmailRole === 'comment';
+    const isModMailBot = entry.modmailRole === 'staff' || entry.modmailRole === 'close';
     row.className = 'msg-row';
     if (isGroupStart) row.classList.add('group-start');
     if (entry.reply) row.classList.add('has-reply');
     if (entry.deletedAtUtc) row.classList.add('is-deleted');
+    if (isModMailComment) row.classList.add('is-modmail-comment');
+    if (isModMailBot) row.classList.add('is-modmail-bot');
     row.dataset.entryIndex = String(entry.index);
     row.id = `msg-${entry.index}`;
 
@@ -898,18 +1018,45 @@
 
     // Avatar + Header OR Gutter Time
     if (isGroupStart) {
-      const avatarUri = getAvatarDataUri(entry.authorId, entry.authorName, state.pfpStyle);
-      html += `
-        <div class="msg-avatar" data-uid="${escapeHtml(entry.authorId)}" title="${escapeHtml(entry.authorName)} (${escapeHtml(entry.authorId)})">
-          <img src="${avatarUri}" alt="" />
-        </div>
-        <div class="msg-header">
-          <span class="msg-author" data-uid="${escapeHtml(entry.authorId)}" style="color:${color}" title="Discord ID: ${escapeHtml(entry.authorId)}">${escapeHtml(entry.authorName)}</span>
-          ${entry.isBot ? '<span class="bot-badge">APP</span>' : ''}
-          <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
-          ${entry.deletedAt ? `<span class="deleted-badge" title="Deleted at ${escapeHtml(formatTimeFull(entry.deletedAt))}">Deleted ${escapeHtml(formatTimeShort(entry.deletedAt))}</span>` : ''}
-        </div>
-      `;
+      if (isModMailComment) {
+        html += `
+          <div class="msg-avatar modmail-comment-avatar" data-uid="${escapeHtml(entry.authorId)}" title="${escapeHtml(entry.authorName)} — Internal Staff Comment (click to filter)">
+            ${GHOST_COMMENT_AVATAR_SVG}
+          </div>
+          <div class="msg-header">
+            <span class="msg-author modmail-comment-author" data-uid="${escapeHtml(entry.authorId)}" title="Internal staff comment by ${escapeHtml(entry.authorName)} (click to filter)">${escapeHtml(entry.authorName)}</span>
+            <span class="modmail-comment-badge" title="Internal staff comment — not visible to the user">Comment</span>
+            <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
+          </div>
+        `;
+      } else if (isModMailBot) {
+        html += `
+          <div class="msg-avatar modmail-bot-avatar" title="ModMail">
+            <img src="assets/modmail.webp" alt="ModMail" />
+          </div>
+          <div class="msg-header">
+            <span class="msg-author modmail-bot-author">ModMail</span>
+            <span class="bot-badge bot-badge-verified" title="Verified App"><svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polyline points="3.5 8.5 6.5 11.5 12.5 4.5"></polyline></svg>APP</span>
+            <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
+          </div>
+        `;
+      } else {
+        const avatarUri = getAvatarDataUri(entry.authorId, entry.authorName, state.pfpStyle);
+        const isPseudoId = String(entry.authorId || '').startsWith('mm:');
+        const idTitle = isPseudoId ? entry.authorName : `Discord ID: ${entry.authorId}`;
+        const avatarTitle = isPseudoId ? `${entry.authorName} (Ticket User)` : `${entry.authorName} (${entry.authorId})`;
+        html += `
+          <div class="msg-avatar" data-uid="${escapeHtml(entry.authorId)}" title="${escapeHtml(avatarTitle)}">
+            <img src="${avatarUri}" alt="" />
+          </div>
+          <div class="msg-header">
+            <span class="msg-author" data-uid="${escapeHtml(entry.authorId)}" style="color:${color}" title="${escapeHtml(idTitle)}">${escapeHtml(entry.authorName)}</span>
+            ${entry.isBot ? '<span class="bot-badge">APP</span>' : ''}
+            <span class="msg-timestamp" title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
+            ${entry.deletedAt ? `<span class="deleted-badge" title="Deleted at ${escapeHtml(formatTimeFull(entry.deletedAt))}">Deleted ${escapeHtml(formatTimeShort(entry.deletedAt))}</span>` : ''}
+          </div>
+        `;
+      }
     } else {
       html += `<span class="msg-gutter-time" title="${escapeHtml(timeFull)}">${escapeHtml(timeShort)}</span>`;
     }
@@ -954,11 +1101,28 @@
       for (const emb of entry.embeds) {
         const bodyHtml = formatDiscordText(emb.body, peopleById, searchRegex, mentionRegex);
         const placeholderCls = emb.isPlaceholder ? ' embed-placeholder' : '';
+        const mmCls = emb.modmailEmbedType ? ` embed-modmail embed-modmail-${emb.modmailEmbedType}` : '';
+        let footerHtml = '';
+        if (emb.modmailEmbedType) {
+          const staffColor = emb.staffId ? getUserColor(emb.staffId) : 'var(--text-normal)';
+          const attrPrefix = emb.modmailEmbedType === 'close' ? 'Closed by' : 'Staff:';
+          footerHtml = `
+            <div class="embed-footer embed-footer-modmail">
+              <img class="embed-footer-icon" src="assets/mr-nightfall.webp" alt="" />
+              <span>URBANSHADE: NIGHTFALL DIVISION</span>
+              ${emb.staffName ? `<span class="embed-footer-sep">•</span><span class="embed-staff-attr" data-uid="${escapeHtml(emb.staffId || '')}" style="color:${staffColor}" title="Click to filter by ${escapeHtml(emb.staffName)}">${attrPrefix} ${escapeHtml(emb.staffName)}</span>` : ''}
+              <span class="embed-footer-sep">•</span>
+              <span title="${escapeHtml(timeFull)}">${escapeHtml(timeDisplay)}</span>
+            </div>
+          `;
+        } else if (emb.footer) {
+          footerHtml = `<div class="embed-footer">${escapeHtml(emb.footer)}</div>`;
+        }
         html += `
-          <div class="embed-card${placeholderCls}" style="border-left-color:${escapeHtml(emb.color)}">
+          <div class="embed-card${placeholderCls}${mmCls}" style="border-left-color:${escapeHtml(emb.color)}">
             ${emb.title ? `<div class="embed-title">${escapeHtml(emb.title)}</div>` : ''}
             ${emb.body ? `<div class="embed-body">${bodyHtml}</div>` : ''}
-            ${emb.footer ? `<div class="embed-footer">${escapeHtml(emb.footer)}</div>` : ''}
+            ${footerHtml}
           </div>
         `;
       }
@@ -980,20 +1144,29 @@
     if (entry.files && entry.files.length > 0) {
       html += '<div class="attachments-wrap">';
       for (const f of entry.files) {
-        const url = resolveAttachmentUrl(f, blobMap);
+        const url = f.url || resolveAttachmentUrl(f, blobMap);
+        const isExternal = Boolean(f.url);
         const lowerName = (f.name || '').toLowerCase();
         const isImg = /\.(png|jpe?g|gif|webp|bmp|svg)$/.test(lowerName);
         const isVid = /\.(mp4|webm|mov|mkv)$/.test(lowerName);
         const isAudio = /\.(mp3|wav|ogg|m4a|flac)$/.test(lowerName);
 
         if (url && isImg) {
-          html += `<img class="attachment-media-img" src="${url}" alt="${escapeHtml(f.name)}" data-lightbox-caption="${escapeHtml(f.name)}${f.size ? ` (${escapeHtml(f.size)})` : ''}" />`;
+          const safeUrl = escapeHtml(url);
+          const safeName = escapeHtml(f.name);
+          html += `<img class="attachment-media-img" src="${safeUrl}" alt="${safeName}" data-lightbox-caption="${safeName}${f.size ? ` (${escapeHtml(f.size)})` : ''}" onerror="this.outerHTML='<div class=\\'attachment-card\\'><div class=\\'attachment-info\\'><div class=\\'attachment-name\\'><a href=\\'${safeUrl}\\' target=\\'_blank\\' rel=\\'noopener noreferrer\\'>${safeName}</a></div><div class=\\'attachment-meta\\'>External attachment (preview unavailable or link expired)</div></div></div>'" />`;
         } else if (url && isVid) {
-          html += `<video class="attachment-media-video" controls src="${url}"></video>`;
+          html += `<video class="attachment-media-video" controls src="${escapeHtml(url)}"></video>`;
         } else if (url && isAudio) {
-          html += `<audio controls src="${url}"></audio>`;
+          html += `
+            <div class="attachment-audio-wrap">
+              <audio controls src="${escapeHtml(url)}"></audio>
+              ${isExternal ? `<a class="attachment-audio-link" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(f.name)}</a>` : ''}
+            </div>
+          `;
         } else {
-          const metaLine = f.size ? `${f.size} · ${f.path}` : 'Attachment (not bundled)';
+          const metaLine = f.size ? `${f.size} · ${f.path}` : (isExternal ? 'External attachment link' : 'Attachment (not bundled)');
+          const linkAttrs = isExternal ? `target="_blank" rel="noopener noreferrer"` : `download="${escapeHtml(f.name)}"`;
           html += `
             <div class="attachment-card">
               <span class="attachment-icon">
@@ -1003,7 +1176,7 @@
                 </svg>
               </span>
               <div class="attachment-info">
-                <div class="attachment-name">${url ? `<a href="${url}" download="${escapeHtml(f.name)}">${escapeHtml(f.name)}</a>` : escapeHtml(f.name)}</div>
+                <div class="attachment-name">${url ? `<a href="${escapeHtml(url)}" ${linkAttrs}>${escapeHtml(f.name)}</a>` : escapeHtml(f.name)}</div>
                 <div class="attachment-meta">${escapeHtml(metaLine)}</div>
               </div>
             </div>
@@ -1046,16 +1219,13 @@
   }
 
   // Rendering: Right Member Sidebar
-  function renderMemberSidebar(people) {
+  function renderMemberSidebar(people, source) {
     if (!people || !people.length) {
       el.memberList.innerHTML = '<div class="member-empty">No participants found.</div>';
       return;
     }
 
-    const owners = people.filter((p) => p.isOwner);
-    const bots = people.filter((p) => p.isBot && !p.isOwner);
-    const members = people.filter((p) => !p.isOwner && !p.isBot);
-
+    const isModMail = source === 'modmail';
     const frag = document.createDocumentFragment();
 
     const appendGroup = (title, list) => {
@@ -1070,17 +1240,31 @@
         item.className = 'member-item' + (state.filterUserId === p.id ? ' selected' : '');
         const color = getUserColor(p.id, p.isBot);
         const avatar = getAvatarDataUri(p.id, p.name, state.pfpStyle);
-        item.title = `Click to filter by ${p.name}\nDiscord ID: ${p.id}`;
+        let subText = p.id;
+        let tipText = `Click to filter by ${p.name}\nDiscord ID: ${p.id}`;
+        if (isModMail) {
+          if (p.isTicketUser) {
+            subText = `${p.userMessageCount || p.messageCount} user msg${(p.userMessageCount || p.messageCount) === 1 ? '' : 's'}`;
+            tipText = `Click to filter by ${p.name} (Ticket User)`;
+          } else {
+            const parts = [];
+            if (p.staffReplyCount) parts.push(`${p.staffReplyCount} sent`);
+            if (p.commentCount) parts.push(`${p.commentCount} comment${p.commentCount === 1 ? '' : 's'}`);
+            subText = parts.join(' · ') || 'Staff';
+            tipText = `Click to filter by ${p.name} (${subText})`;
+          }
+        }
+        item.title = tipText;
 
         item.innerHTML = `
           <img class="member-avatar" src="${avatar}" alt="" />
           <div class="member-info">
             <div class="member-name-row">
               <span class="member-name" style="color:${color}">${escapeHtml(p.name)}</span>
-              ${p.isOwner ? '<span class="owner-crown" title="VC Owner">👑</span>' : ''}
+              ${!isModMail && p.isOwner ? '<span class="owner-crown" title="VC Owner">👑</span>' : ''}
               ${p.isBot ? '<span class="bot-badge">APP</span>' : ''}
             </div>
-            <div class="member-sub">${escapeHtml(p.id)}</div>
+            <div class="member-sub">${escapeHtml(subText)}</div>
           </div>
           ${p.messageCount > 0 ? `<span class="member-count" title="${p.messageCount} messages">${p.messageCount}</span>` : ''}
         `;
@@ -1090,9 +1274,19 @@
       }
     };
 
-    appendGroup('VC Owner', owners);
-    appendGroup('Bots', bots);
-    appendGroup('Participants', members);
+    if (isModMail) {
+      const ticketUsers = people.filter((p) => p.isTicketUser);
+      const staff = people.filter((p) => !p.isTicketUser);
+      appendGroup('Ticket User', ticketUsers);
+      appendGroup('Staff', staff);
+    } else {
+      const owners = people.filter((p) => p.isOwner);
+      const bots = people.filter((p) => p.isBot && !p.isOwner);
+      const members = people.filter((p) => !p.isOwner && !p.isBot);
+      appendGroup('VC Owner', owners);
+      appendGroup('Bots', bots);
+      appendGroup('Participants', members);
+    }
 
     el.memberList.innerHTML = '';
     el.memberList.appendChild(frag);
@@ -1370,10 +1564,15 @@
 
     const { meta, stats } = active.data;
     const srcInfo = getSourceInfo(meta.source);
+    const isModMail = meta.source === 'modmail';
     if (!active.overviewCache) {
       active.overviewCache = computeTranscriptOverview(active.data);
     }
     const ov = active.overviewCache;
+
+    if (el.overviewModalTitle) {
+      el.overviewModalTitle.textContent = isModMail ? 'ModMail Ticket Overview' : 'VC Chat Overview';
+    }
 
     el.overviewSubtitle.innerHTML = `
       <span>${escapeHtml(meta.title)}</span>
@@ -1382,15 +1581,23 @@
     `;
 
     // Summary KPIs
-    const kpis = [
-      { label: 'Duration', value: ov.sessionDurationMs > 0 ? formatDurationMs(ov.sessionDurationMs) : '—' },
-      { label: 'Messages', value: String(stats.messageCount), sub: `${ov.humanMessages} human · ${ov.botMessages} bot` },
-      { label: 'Participants', value: String(stats.peopleCount), sub: `${ov.topChatters.length} chatted` },
-      { label: 'Pace', value: `${ov.msgsPerMin}/m`, sub: 'avg messages/min' }
-    ];
-    if (ov.hasVoiceDuration) {
+    const kpis = isModMail
+      ? [
+          { label: 'Duration', value: ov.sessionDurationMs > 0 ? formatDurationMs(ov.sessionDurationMs) : '—' },
+          { label: 'User Messages', value: String(stats.userMessageCount || 0) },
+          { label: 'Staff Replies', value: String(stats.staffReplyCount || 0), sub: 'sent to user' },
+          { label: 'Staff Comments', value: String(stats.commentCount || 0), sub: 'internal only' },
+          { label: 'Participants', value: String(stats.peopleCount) }
+        ]
+      : [
+          { label: 'Duration', value: ov.sessionDurationMs > 0 ? formatDurationMs(ov.sessionDurationMs) : '—' },
+          { label: 'Messages', value: String(stats.messageCount), sub: `${ov.humanMessages} human · ${ov.botMessages} bot` },
+          { label: 'Participants', value: String(stats.peopleCount), sub: `${ov.topChatters.length} chatted` },
+          { label: 'Pace', value: `${ov.msgsPerMin}/m`, sub: 'avg messages/min' }
+        ];
+    if (!isModMail && ov.hasVoiceDuration) {
       kpis.push({ label: 'Peak in VC', value: String(ov.peakConcurrent), sub: `${ov.joinEvents} joins · ${ov.leaveEvents} leaves` });
-    } else if (ov.reactionCount > 0) {
+    } else if (!isModMail && ov.reactionCount > 0) {
       kpis.push({ label: 'Reactions', value: String(ov.reactionCount), sub: `${ov.topReactions.length} unique emojis` });
     }
     if (stats.attachmentCount > 0) {
@@ -1428,9 +1635,40 @@
       `;
     }).join('') + (remainingChatters > 0 ? `<div class="ov-rank-more">and ${remainingChatters} ${remainingChatters === 1 ? 'other' : 'others'}</div>` : '')) || '<div class="ov-empty">No messages in this transcript.</div>';
 
-    // VC Connected Duration section (Mr. Nightfall vs Quark)
+    // VC Connected Duration section (Mr. Nightfall vs Quark) OR Staff Breakdown (ModMail)
     let voiceDurationHtml = '';
-    if (ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0) {
+    if (isModMail) {
+      const staffList = active.data.people.filter((p) => !p.isTicketUser);
+      const maxReplies = Math.max(1, ...staffList.map((p) => (p.staffReplyCount || 0) + (p.commentCount || 0)));
+      const staffRows = staffList.map((p) => {
+        const total = (p.staffReplyCount || 0) + (p.commentCount || 0);
+        const barPct = Math.max(3, Math.round((total / maxReplies) * 100));
+        const color = getUserColor(p.id);
+        const avatar = getAvatarDataUri(p.id, p.name, state.pfpStyle);
+        return `
+          <div class="ov-rank-row" data-ov-uid="${escapeHtml(p.id)}" title="Click to filter by ${escapeHtml(p.name)}">
+            <img class="ov-rank-avatar" src="${avatar}" alt="" />
+            <div class="ov-rank-main">
+              <div class="ov-rank-top">
+                <span class="ov-rank-name" style="color:${color}">${escapeHtml(p.name)}</span>
+                <span class="ov-rank-val">${p.staffReplyCount || 0} sent <span class="ov-rank-pct">· ${p.commentCount || 0} comments</span></span>
+              </div>
+              <div class="ov-bar-track"><div class="ov-bar-fill" style="width:${barPct}%;background:${color}"></div></div>
+            </div>
+          </div>
+        `;
+      }).join('') || '<div class="ov-empty">No staff activity recorded.</div>';
+
+      voiceDurationHtml = `
+        <section class="ov-section">
+          <div class="ov-section-head">
+            <h3>Staff Activity Breakdown</h3>
+            <span class="ov-section-note">${staffList.length} staff member${staffList.length === 1 ? '' : 's'}</span>
+          </div>
+          <div class="ov-rank-list">${staffRows}</div>
+        </section>
+      `;
+    } else if (ov.hasVoiceDuration && ov.voiceLeaderboard.length > 0) {
       const VOICE_LIMIT = 15;
       const maxDur = Math.max(1, ov.voiceLeaderboard[0].totalMs);
       const remainingVoice = Math.max(0, ov.voiceLeaderboard.length - VOICE_LIMIT);
@@ -2071,6 +2309,14 @@
     renderIdDemo();
 
     // Toggles
+    if (el.btnToggleComments) {
+      el.btnToggleComments.addEventListener('click', () => {
+        state.showComments = !state.showComments;
+        el.btnToggleComments.classList.toggle('active', state.showComments);
+        renderActiveTranscript();
+      });
+    }
+
     el.btnToggleSystem.addEventListener('click', () => {
       state.showSystem = !state.showSystem;
       el.btnToggleSystem.classList.toggle('active', state.showSystem);

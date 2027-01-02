@@ -74,7 +74,7 @@
               <line x1="3" y1="18" x2="21" y2="18"></line>
             </svg>
           </button>
-          <span class="vc-icon" title="Voice Channel Text">
+          <span id="channelHeaderIcon" class="vc-icon" title="Voice Channel Text">
             <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor">
               <path d="M11.383 3.07904C11.009 2.92504 10.579 3.01004 10.293 3.29604L6 8.00204H3C2.45 8.00204 2 8.45304 2 9.00204V15.002C2 15.552 2.45 16.002 3 16.002H6L10.293 20.71C10.579 20.996 11.009 21.082 11.383 20.927C11.757 20.772 12 20.407 12 20.002V4.00204C12 3.59904 11.757 3.23204 11.383 3.07904ZM14 5.00195V7.00195C16.757 7.00195 19 9.24595 19 12.002C19 14.759 16.757 17.002 14 17.002V19.002C17.86 19.002 21 15.863 21 12.002C21 8.14295 17.86 5.00195 14 5.00195ZM14 9.00195C15.654 9.00195 17 10.349 17 12.002C17 13.657 15.654 15.002 14 15.002V13.002C14.551 13.002 15 12.553 15 12.002C15 11.451 14.551 11.002 14 11.002V9.00195Z"/>
             </svg>
@@ -100,6 +100,12 @@
               <option value="monogram">PFP: Monogram</option>
             </select>
           </div>
+
+          <button id="btnToggleComments" class="icon-btn active hidden" title="Show/Hide Internal Staff Comments">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+            </svg>
+          </button>
 
           <button id="btnToggleSystem" class="icon-btn active" title="Show/Hide Join, Leave & Rename notices">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -165,7 +171,7 @@
                     <polyline points="10 9 9 9 8 9"></polyline>
                   </svg>
                 </div>
-                <h2>Load a Discord VC Transcript</h2>
+                <h2>Load a Discord Transcript</h2>
                 <p>
                   Drag &amp; drop one or more <code>.txt</code> transcript files — or a <code>.zip</code> bundle containing a transcript and its <code>attachments/</code> folder.
                 </p>
@@ -173,12 +179,17 @@
                   <span class="supported-label">Supports</span>
                   <span class="source-pill source-nightfall">
                     <img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="16" height="16" />
-                    <span>Mr. Nightfall Logs</span>
+                    <span>Mr. Nightfall</span>
                   </span>
-                  <span class="supported-and">&amp;</span>
+                  <span class="supported-and">·</span>
                   <span class="source-pill source-quark">
                     <img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="16" height="16" />
-                    <span>Quark Logs</span>
+                    <span>Quark</span>
+                  </span>
+                  <span class="supported-and">&amp;</span>
+                  <span class="source-pill source-modmail">
+                    <img class="bot-inline-icon" src="assets/modmail.webp" alt="ModMail" width="16" height="16" />
+                    <span>ModMail Logs</span>
                   </span>
                 </div>
                 <div class="empty-actions">
@@ -209,10 +220,9 @@
                     <li>
                       <span class="step-num">3</span>
                       <span>
-                        Both
-                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>
-                        (<code>transcript</code>) and
-                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/mr-nightfall.webp" alt="Mr. Nightfall" width="15" height="15" /><strong>Mr. Nightfall</strong></span>,
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/quark.webp" alt="Quark" width="15" height="15" /><strong>Quark</strong></span>, and
+                        <span class="inline-bot-ref"><img class="bot-inline-icon" src="assets/modmail.webp" alt="ModMail" width="15" height="15" /><strong>ModMail</strong></span>
                         log formats are detected automatically when you drop them in.
                       </span>
                     </li>
@@ -384,7 +394,7 @@
   <div id="dragOverlay" class="drag-overlay hidden">
     <div class="drag-overlay-box">
       <div class="drag-overlay-title">Drop Transcript Here</div>
-      <div class="drag-overlay-sub">Supports Mr. Nightfall &amp; Quark <code>.txt</code> logs and <code>.zip</code> bundles</div>
+      <div class="drag-overlay-sub">Supports Mr. Nightfall, Quark &amp; ModMail <code>.txt</code> logs and <code>.zip</code> bundles</div>
     </div>
   </div>
 
